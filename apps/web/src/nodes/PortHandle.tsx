@@ -1,16 +1,19 @@
-import type { PortType } from '@spark-flow/core';
+import type { PortDef, PortType } from '@spark-flow/core';
 import { Handle, Position, useConnection } from '@xyflow/react';
 import { Upload } from 'lucide-react';
 import { useMemo } from 'react';
 import { useCapabilities } from '../api/studio';
 import { portBg, portIcon } from '../canvas/catalog';
 import { checkConnection } from '../canvas/connect';
+import { OUTPUT_HANDLE } from '../flow/convert';
 import { Tooltip } from '../ui/Tooltip';
+import { HANDLE_OUT, HANDLE_STEP, MEDIA_INPUT_BOTTOM, OUTPUT_TOP, TEXT_INPUT_TOP } from './layout';
 
-type Props = { nodeId: string; id: string; side: 'source' | 'target'; type: PortType | null; label: string; top: number };
+type Side = 'source' | 'target';
+type Props = { nodeId: string; id: string; side: Side; type: PortType | null; label: string; top: number | string };
 
 // While an edge is being dragged, whether this handle would refuse it.
-function useRefused(nodeId: string, id: string, side: Props['side']): boolean {
+function useRefused(nodeId: string, id: string, side: Side): boolean {
   const caps = useCapabilities();
   const from = useConnection((c) => (c.inProgress ? `${c.fromNode.id} ${c.fromHandle.id ?? ''} ${c.fromHandle.type}` : null));
   return useMemo(() => {
@@ -26,8 +29,9 @@ function useRefused(nodeId: string, id: string, side: Props['side']): boolean {
   }, [from, caps, nodeId, id, side]);
 }
 
-// A round, coloured handle outside the card, with its type's icon and a tooltip naming the port.
-export function PortHandle({ nodeId, id, side, type, label, top }: Props) {
+// A round, coloured handle outside the card, with its type's icon and a tooltip naming the port. `top` is from the
+// top of the section it sits in.
+function PortHandle({ nodeId, id, side, type, label, top }: Props) {
   const refused = useRefused(nodeId, id, side);
   const Icon = type ? portIcon[type] : Upload;
   return (
@@ -36,11 +40,38 @@ export function PortHandle({ nodeId, id, side, type, label, top }: Props) {
         id={id}
         type={side}
         position={side === 'target' ? Position.Left : Position.Right}
-        style={side === 'target' ? { top, left: -20 } : { top, right: -20 }}
-        className={`flex! size-6! items-center justify-center text-fg/90 ${type ? portBg[type] : 'bg-raised'} ${refused ? 'refused' : ''}`}
+        style={side === 'target' ? { top, left: -HANDLE_OUT } : { top, right: -HANDLE_OUT }}
+        className={`flex! size-[26px]! items-center justify-center text-fg/90 ${type ? portBg[type] : 'bg-raised'} ${refused ? 'refused' : ''}`}
       >
         <Icon className="pointer-events-none size-3.5" strokeWidth={2} />
       </Handle>
     </Tooltip>
   );
+}
+
+// Media inputs, stacked up from the bottom of the media section.
+export function MediaInputs({ nodeId, ports }: { nodeId: string; ports: readonly PortDef[] }) {
+  return ports.map((port, index) => (
+    <PortHandle
+      key={port.id}
+      nodeId={nodeId}
+      id={port.id}
+      side="target"
+      type={port.type}
+      label={port.label}
+      top={`calc(100% - ${MEDIA_INPUT_BOTTOM + (ports.length - 1 - index) * HANDLE_STEP}px)`}
+    />
+  ));
+}
+
+// Text inputs, from the first line of the prompt down.
+export function TextInputs({ nodeId, ports }: { nodeId: string; ports: readonly PortDef[] }) {
+  return ports.map((port, index) => (
+    <PortHandle key={port.id} nodeId={nodeId} id={port.id} side="target" type={port.type} label={port.label} top={TEXT_INPUT_TOP + index * HANDLE_STEP} />
+  ));
+}
+
+export function OutputPort({ nodeId, type }: { nodeId: string; type: PortType | null }) {
+  const label = type ? `Output: ${type}` : 'Output: choose a file first';
+  return <PortHandle nodeId={nodeId} id={OUTPUT_HANDLE} side="source" type={type} label={label} top={OUTPUT_TOP} />;
 }

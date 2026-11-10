@@ -15,7 +15,7 @@ export type MediaAsset = z.infer<typeof mediaAssetSchema>;
 export type Asset = z.infer<typeof assetSchema>;
 
 // The suffixes Studio's `/api/upload` accepts, by type (app/server.py VIDEO_SUFFIXES, AUDIO_SUFFIXES, upload()).
-const suffixes: Record<MediaAsset['type'], readonly string[]> = {
+export const uploadSuffixes: Record<MediaAsset['type'], readonly string[]> = {
   image: ['.png', '.jpg', '.jpeg', '.webp'],
   video: ['.mp4', '.mov'],
   audio: ['.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg'],
@@ -23,8 +23,8 @@ const suffixes: Record<MediaAsset['type'], readonly string[]> = {
 
 export function assetFromPath(path: string): MediaAsset | null {
   const lower = path.toLowerCase();
-  const type = (Object.keys(suffixes) as MediaAsset['type'][]).find((key) =>
-    suffixes[key].some((suffix) => lower.endsWith(suffix)),
+  const type = (Object.keys(uploadSuffixes) as MediaAsset['type'][]).find((key) =>
+    uploadSuffixes[key].some((suffix) => lower.endsWith(suffix)),
   );
   return type === undefined || !assetPathSchema.safeParse(path).success ? null : { type, path };
 }

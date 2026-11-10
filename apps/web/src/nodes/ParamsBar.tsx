@@ -1,68 +1,67 @@
-import type { ParamSpec } from '@spark-flow/core';
-import { ChevronDown, Trash2 } from 'lucide-react';
+import { paramValue, type Catalogue, type MediaAsset, type ParamSpec } from '@spark-flow/core';
+import { Download, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { fileUrl } from '../api/studio';
+import { deleteNodes } from '../canvas/deletion';
 import { useCanvas } from '../canvas/store';
 import type { NodeData } from '../flow/convert';
+import { Tooltip } from '../ui/Tooltip';
+import { ModelPicker } from './ModelPicker';
+import { ParamMenu, type Value } from './ParamMenu';
 
-type Value = NodeData['params'][string];
+const icon =
+  'flex size-8 items-center justify-center rounded-lg text-fg-muted hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none';
 
-// The value a param shows: the node's own, else Studio's default.
-export function paramValue(params: NodeData['params'], key: string, spec: ParamSpec): Value | null {
-  const own = params[key];
-  return own !== undefined && spec.options.some((option) => option.value === own) ? own : spec.default;
-}
+// What each param is called in words.
+const paramLabels: Record<string, string> = {
+  image_model: 'Model',
+  quality: 'Engine',
+  preset: 'Resolution',
+  seconds: 'Duration',
+  size: 'Size',
+};
+const labelOf = (key: string) => paramLabels[key] ?? key;
 
-function ParamSelect({ name, spec, value, onChange }: { name: string; spec: ParamSpec; value: Value | null; onChange: (value: Value) => void }) {
-  return (
-    <label className="relative flex items-center rounded-lg hover:bg-hover">
-      <span className="sr-only">{name}</span>
-      <select
-        value={String(value ?? '')}
-        disabled={spec.options.length === 0}
-        onChange={(event) => {
-          const picked = spec.options.find((option) => String(option.value) === event.target.value);
-          if (picked) onChange(picked.value);
-        }}
-        className="nodrag h-8 cursor-pointer appearance-none bg-transparent pr-6 pl-2.5 text-[13px] font-medium text-fg outline-none field-sizing-content focus-visible:ring-2 focus-visible:ring-focus disabled:text-fg-subtle"
-      >
-        {spec.options.length === 0 && <option value="">None available</option>}
-        {spec.options.map((option) => (
-          <option key={String(option.value)} value={String(option.value)} className="bg-raised">
-            {option.label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-1.5 size-3.5 text-fg-subtle" />
-    </label>
-  );
-}
+type Props = {
+  id: string;
+  params: NodeData['params'];
+  specs: Record<string, ParamSpec>;
+  // The node's models, shown first; its param is left out of `specs`.
+  catalogue?: Catalogue | null | undefined;
+  // What Download saves.
+  asset?: MediaAsset | undefined;
+  children?: ReactNode;
+};
 
-// The compact bar under a selected node: its params as selects, then node actions.
-export function ParamsBar({ id, params, specs, children }: { id: string; params: NodeData['params']; specs: Record<string, ParamSpec>; children?: ReactNode }) {
+// The compact bar under a selected node: model, params, then node actions.
+export function ParamsBar({ id, params, specs, catalogue, asset, children }: Props) {
   const updateNode = useCanvas((state) => state.updateNode);
-  const removeNode = useCanvas((state) => state.removeNode);
-  const entries = Object.entries(specs);
+  const set = (key: string, value: Value) => updateNode(id, { params: { ...params, [key]: value } });
+  const model = catalogue ? specs[catalogue.param] : undefined;
+  const entries = Object.entries(specs).filter(([key]) => key !== catalogue?.param);
+  const before = Boolean(catalogue && model) || entries.length > 0 || Boolean(children);
   return (
     <div className="nodrag flex h-11 items-center gap-0.5 rounded-xl border border-line bg-node px-1.5 whitespace-nowrap shadow-float">
+      {catalogue && model && (
+        <ModelPicker label={labelOf(catalogue.param)} catalogue={catalogue} value={String(paramValue(params, catalogue.param, model) ?? '')} onChange={(value) => set(catalogue.param, value)} />
+      )}
       {entries.map(([key, spec]) => (
-        <ParamSelect
-          key={key}
-          name={key}
-          spec={spec}
-          value={paramValue(params, key, spec)}
-          onChange={(value) => updateNode(id, { params: { ...params, [key]: value } })}
-        />
+        <ParamMenu key={key} label={labelOf(key)} spec={spec} value={paramValue(params, key, spec)} onChange={(value) => set(key, value)} />
       ))}
       {children}
-      {(entries.length > 0 || children) && <span className="mx-1 h-5 w-px bg-line-strong" />}
-      <button
-        type="button"
-        aria-label="Delete node"
-        onClick={() => removeNode(id)}
-        className="flex size-8 items-center justify-center rounded-lg text-fg-muted hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none"
-      >
-        <Trash2 className="size-4" strokeWidth={1.75} />
-      </button>
+      {before && <span className="mx-1 h-5 w-px bg-line-strong" />}
+      {asset && (
+        <Tooltip label="Download">
+          <a href={fileUrl(asset.path)} download={asset.path.split('/').at(-1)} aria-label="Download" className={icon}>
+            <Download className="size-4" strokeWidth={1.75} />
+          </a>
+        </Tooltip>
+      )}
+      <Tooltip label="Delete node">
+        <button type="button" aria-label="Delete node" onClick={() => deleteNodes([id])} className={icon}>
+          <Trash2 className="size-4" strokeWidth={1.75} />
+        </button>
+      </Tooltip>
     </div>
   );
 }

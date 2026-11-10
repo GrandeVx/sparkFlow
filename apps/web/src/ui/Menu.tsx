@@ -1,4 +1,5 @@
 import * as RadixMenu from '@radix-ui/react-dropdown-menu';
+import { Check } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 
 export const Menu = RadixMenu.Root;
@@ -31,5 +32,27 @@ export function MenuItem({ icon, children, ...props }: ComponentProps<typeof Rad
       {icon}
       {children}
     </RadixMenu.Item>
+  );
+}
+
+export const MenuRadioGroup = RadixMenu.RadioGroup;
+
+// A choice among several, ticked when chosen, with an optional note under its label.
+export function MenuRadioItem({ note, children, ...props }: ComponentProps<typeof RadixMenu.RadioItem> & { note?: string | undefined }) {
+  return (
+    <RadixMenu.RadioItem
+      {...props}
+      className="flex min-h-8 cursor-default items-center gap-2.5 rounded-lg py-1.5 pr-2 pl-2 font-medium outline-none select-none data-[disabled]:text-fg-subtle data-[highlighted]:bg-hover"
+    >
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        <RadixMenu.ItemIndicator>
+          <Check className="size-4 text-fg" strokeWidth={2} />
+        </RadixMenu.ItemIndicator>
+      </span>
+      <span className="flex min-w-0 flex-col">
+        {children}
+        {note && <span className="text-xs font-normal text-fg-subtle">{note}</span>}
+      </span>
+    </RadixMenu.RadioItem>
   );
 }

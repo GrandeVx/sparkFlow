@@ -23,20 +23,29 @@ Updated at the end of every task. Requirements live in `docs/PRD.md`.
 - Node.js is not installed on the Spark for the service user.
 - When deployed, the hostname used to reach Spark Flow (for example `gx10-spark`) must be in `ALLOWED_HOSTS`; the server rejects any other `Host`.
 
-## M1 — canvas (in progress)
+## M1 — canvas (done 2026-11-10)
 
 | Item | State |
 |---|---|
 | Flow schema, node and port model, connection validation, input resolution | done, reviewed |
 | Adapters for Image (`scout` / `edit`) and Video, options from Studio's capabilities | done, reviewed |
-| Flow storage and `/flows` routes; runner with re-attach and orphan recovery | done, reviewed |
-| Design tokens, canvas, Image / Video / Text / Upload nodes, typed handles and edges, add-node menu, upload by picker and drag-and-drop, autosave, undo | done, review pending |
-| Run wired to the runner: progress, cancel, generation history | in progress |
-| Params bar with the full model picker (installed and not installed) | in progress |
-| Spark status chip | in progress |
-| End-to-end check: Text → Image → Video from the Mac; reload mid-job; Studio restart | pending |
+| Flow storage and `/app-api/flows` routes; runner with re-attach and orphan recovery | done, reviewed |
+| Design tokens, canvas, Image / Video / Text / Upload nodes, typed handles and edges, add-node menu, upload by picker and drag-and-drop, autosave, graph undo | done, reviewed |
+| Run from the UI: progress with live preview, cancel, generation history, input thumbnails | done, reviewed |
+| Params bar with the model picker listing installed and not-installed models | done, reviewed |
+| Spark status chip | done, reviewed |
 
-Known limits: a submit that times out while Studio is still validating can leave an untracked job; a job past the 24 h cap is recorded as an error but not cancelled in Studio.
+Checked against the real Spark: Text → Image → Video (first frame, 5 s) ran from the Mac; reloading during the video run re-attached; a queued run was cancelled through our API; a missing input gives a readable error.
+
+Not checked: cancelling a job that is already rendering; behaviour across a Studio restart (covered by runner tests only); the "N ahead" queue label and the warning state of the status chip against real data.
+
+Known limits:
+- A submit that times out while Studio is still validating can leave an untracked job; a job past the 24 h cap is recorded as an error but not cancelled in Studio.
+- Studio serves no size for picture and video models and no licence for models that are not installed, so the picker shows neither.
+- Picture sizes and edit result sizes are copied from Studio's page because no API lists them; which models belong to which node is derived from the engine name in `/api/discover`.
+- Video models in the picker are the engines Studio lists; whether their files are present is not checked.
+- The delete confirmation dialog does not trap Tab focus.
+- Visual gaps against the references: node width (440 px vs about 500), no mute toggle or "more" menu in the params bar, no model icons, input thumbnails top-left instead of bottom-left.
 
 Finding: Studio on the Spark carries local changes to `app/server.py` and `app/static/index.html` (backups `*.before-h3` beside them), which add the `h3` quality that upstream 4.4.1 does not offer on a Spark.
 

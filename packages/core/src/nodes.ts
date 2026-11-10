@@ -6,6 +6,8 @@ export type PortType = (typeof portTypes)[number];
 // A single port takes one edge; a `multi` port takes up to `max` (from Studio's capabilities), or any number.
 export type PortDef = {
   id: string;
+  // What the UI calls the port.
+  label: string;
   type: PortType;
   multi?: true;
   max?: (caps: Capabilities) => number;
@@ -17,20 +19,20 @@ export type NodeTypeDef = { inputs: readonly PortDef[]; outputs: readonly PortTy
 export const nodeTypes = {
   image: {
     inputs: [
-      { id: 'prompt', type: 'text' },
+      { id: 'prompt', label: 'Prompt', type: 'text' },
       // The first picture is the one edited, the rest are drawn on beside it.
-      { id: 'images', type: 'image', multi: true, max: (caps) => caps.edit.pictures },
+      { id: 'images', label: 'Images', type: 'image', multi: true, max: (caps) => caps.edit.pictures },
     ],
     outputs: ['image'],
   },
   video: {
     inputs: [
-      { id: 'prompt', type: 'text' },
-      { id: 'first', type: 'image' },
-      { id: 'last', type: 'image' },
-      { id: 'refs', type: 'image', multi: true, max: (caps) => caps.state.reference_limit },
-      { id: 'refVideos', type: 'video', multi: true, max: (caps) => caps.state.reference_video_limit },
-      { id: 'refAudios', type: 'audio', multi: true, max: (caps) => caps.state.reference_audio_limit },
+      { id: 'prompt', label: 'Prompt', type: 'text' },
+      { id: 'first', label: 'First frame', type: 'image' },
+      { id: 'last', label: 'Last frame', type: 'image' },
+      { id: 'refs', label: 'Reference images', type: 'image', multi: true, max: (caps) => caps.state.reference_limit },
+      { id: 'refVideos', label: 'Reference videos', type: 'video', multi: true, max: (caps) => caps.state.reference_video_limit },
+      { id: 'refAudios', label: 'Reference audio', type: 'audio', multi: true, max: (caps) => caps.state.reference_audio_limit },
     ],
     outputs: ['video'],
   },

@@ -1,5 +1,6 @@
 export * from './adapters';
 export * from './assets';
+export * from './catalogue';
 export * from './connections';
 export * from './flow';
 export * from './inputs';

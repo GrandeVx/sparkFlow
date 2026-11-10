@@ -11,10 +11,12 @@ import {
 import { useCallback, useState, type DragEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useCapabilities } from '../api/studio';
+import { handleOffset } from '../nodes/layout';
 import type { CanvasEdge, CanvasNode } from '../flow/convert';
 import { nodeComponents } from '../nodes';
 import { isUploadable, startUpload } from '../upload/startUpload';
 import { AddNodeMenu, type DroppedEdge } from './AddNodeMenu';
+import { ConfirmDelete } from './ConfirmDelete';
 import { handleType, nodeCatalog, type MenuChoice } from './catalog';
 import { checkConnection, type Candidate } from './connect';
 import { ConnectionLine, edgeComponents } from './edges';
@@ -22,9 +24,6 @@ import { useShortcuts } from './shortcuts';
 import { useCanvas } from './store';
 import { Toolbar } from './Toolbar';
 import { TitlePill, ViewPill } from './TopBar';
-
-// The gap between a dropped edge's end and the node created there.
-const GAP = 48;
 
 export function Canvas() {
   const { nodes, edges, viewport, tool } = useCanvas(
@@ -59,17 +58,16 @@ export function Canvas() {
     setDropped({ screen, flow: screenToFlowPosition(screen), from });
   };
 
-  // Creates the picked node beside the dropped edge's end and connects it where core allows.
+  // Creates the picked node with the handle the edge connects to under the drop point, and connects it where core
+  // allows. Dragged from an output, the edge goes into the first input of its type the new node takes.
   const pick = ({ type }: MenuChoice) => {
     if (!dropped) return;
     const { flow, from } = dropped;
-    const left = from.side === 'source' ? flow.x + GAP : flow.x - GAP - nodeCatalog[type].width;
-    const id = canvas().addNode(type, { x: left, y: flow.y - 60 });
+    const port = nodeType(type).inputs.find((one) => one.type === from.type)?.id ?? '';
+    const handle = from.side === 'target' ? handleOffset(type, 'source', '') : handleOffset(type, 'target', port);
+    const id = canvas().addNode(type, { x: flow.x - handle.x, y: flow.y - handle.y });
     if (from.side === 'target') connect({ source: id, target: from.node, targetHandle: from.handle });
-    else {
-      const port = nodeType(type).inputs.filter((one) => one.type === from.type).map((one) => one.id).find((one) => checkConnection({ source: from.node, target: id, targetHandle: one }, caps).ok);
-      if (port) connect({ source: from.node, target: id, targetHandle: port });
-    }
+    else if (port) connect({ source: from.node, target: id, targetHandle: port });
     setDropped(null);
   };
 
@@ -136,6 +134,7 @@ export function Canvas() {
       <ViewPill />
       <Toolbar onAdd={addAtCentre} />
       {dropped && <AddNodeMenu drop={dropped} onPick={pick} onClose={() => setDropped(null)} />}
+      <ConfirmDelete />
     </div>
   );
 }

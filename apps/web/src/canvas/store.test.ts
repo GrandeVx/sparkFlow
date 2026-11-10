@@ -1,0 +1,70 @@
+import { flowSchema } from '@spark-flow/core';
+import { edge, flow, node, okGeneration } from '@spark-flow/core/fixtures';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { docKey } from '../flow/convert';
+import { deletionOf } from './deletion';
+import { currentFlow, nextRequest, useCanvas } from './store';
+
+const pending = { jobId: 'job-1', request: { kind: 'scout', params: {} }, submittedAt: '2026-11-10T10:00:00.000Z' };
+// As the server sends it: parsed by the flow schema, so every node has its keys in the schema's order.
+const stored = flowSchema.parse(
+  flow(
+    [
+      node('t', 'text', { prompt: 'a fox' }),
+      node('i', 'image', { selected: 'g1', generations: [okGeneration('g1', [{ type: 'image', path: 'scouts/1.png' }])] }),
+    ],
+    [edge('t', 'i', 'prompt')],
+  ),
+);
+const canvas = () => useCanvas.getState();
+const nodeOf = (id: string) => canvas().nodes.find((one) => one.id === id);
+
+beforeEach(() => canvas().load(stored));
+
+describe('canvas store', () => {
+  it('does not count a flow it just loaded as changed', () => {
+    const shown = currentFlow();
+    expect(shown && docKey(shown)).toBe(canvas().savedKey);
+  });
+
+  it('undoes graph changes only, keeping what was typed since', () => {
+    canvas().checkpoint();
+    canvas().onNodesChange([{ type: 'position', id: 't', position: { x: 300, y: 40 } }]);
+    canvas().updateNode('t', { prompt: 'a fox in snow', params: { seed: 3 } });
+    canvas().undo();
+    expect(nodeOf('t')?.position).toEqual({ x: 0, y: 0 });
+    expect(nodeOf('t')?.data).toMatchObject({ prompt: 'a fox in snow', params: { seed: 3 } });
+    canvas().redo();
+    expect(nodeOf('t')?.position).toEqual({ x: 300, y: 40 });
+  });
+
+  it('asks before deleting a node with runs, and such a deletion cannot be undone', () => {
+    const image = nodeOf('i');
+    const text = nodeOf('t');
+    expect(text && deletionOf([text])).toBeNull();
+    expect(image && deletionOf([image])).toMatchObject({ ids: ['i'], detail: 'This also deletes its 1 generation. It cannot be undone.' });
+    expect(image && deletionOf([{ ...image, data: { ...image.data, generations: [], pendingJob: pending } }])?.detail).toBe(
+      'This also cancels its run. It cannot be undone.',
+    );
+    canvas().checkpoint();
+    canvas().removeNodes(['i'], true);
+    canvas().undo();
+    expect(nodeOf('i')).toBeUndefined();
+    expect(canvas().edges).toEqual([]);
+  });
+
+  it('keeps unchanged nodes as the same objects when the server copy is read again', () => {
+    const before = canvas().nodes;
+    canvas().synced(flowSchema.parse(stored), nextRequest());
+    expect(canvas().nodes).toBe(before);
+  });
+
+  it('takes the flow of a conflict without older runner fields', () => {
+    const older = nextRequest();
+    const running = { ...stored, nodes: stored.nodes.map((one) => ({ ...one, pendingJob: pending })) };
+    canvas().synced(running, nextRequest());
+    canvas().load({ ...stored, name: 'Theirs' }, older);
+    expect(canvas().meta?.name).toBe('Theirs');
+    expect(nodeOf('i')?.data.pendingJob).toEqual(pending);
+  });
+});

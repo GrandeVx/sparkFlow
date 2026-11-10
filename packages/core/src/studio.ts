@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assetPathSchema } from './assets';
 
 // Tolerant readers for Studio responses: we name the fields we use, unknown keys pass through.
 
@@ -51,6 +52,8 @@ export const studioEditStateSchema = z.looseObject({
   why: z.string(),
   models: z.array(modelSchema),
   pictures: limitSchema,
+  // Qwen-Image 2.1's 40-step base model is installed, which an edit runs for `image_model: "qwen-full"`.
+  base: z.boolean().default(false),
 });
 
 export const capabilitiesSchema = z.object({ state: studioRenderStateSchema, edit: studioEditStateSchema });
@@ -59,3 +62,57 @@ export type Capabilities = z.infer<typeof capabilitiesSchema>;
 // The body of `POST /api/jobs`, as we send it and record it.
 export const studioRequestSchema = z.object({ kind: z.string().min(1), params: z.record(z.string(), z.json()) });
 export type StudioRequest = z.infer<typeof studioRequestSchema>;
+
+// `GET /api/jobs/:id` as the browser reads it while a node runs (app/server.py public()). `preview` is the newest
+// pass's picture under /files/, while a job that asked for one runs on a Spark; `preview_at` changes with it.
+export const studioJobViewSchema = studioJobSchema.extend({
+  // Becomes a /files URL in the page: a path outside Studio's data folder is dropped, not followed.
+  preview: assetPathSchema.nullish().catch(null),
+  preview_at: z.number().nullish(),
+});
+export type StudioJobView = z.infer<typeof studioJobViewSchema>;
+
+// The `jobs` event of `GET /api/events` (app/telemetry.py compact()): the newest 50 jobs, newest first.
+export const studioJobListSchema = z.array(
+  z.looseObject({ id: z.string(), status: z.string(), progress: studioJobSchema.shape.progress.catch(null) }),
+);
+export type StudioJobList = z.infer<typeof studioJobListSchema>;
+
+const reading = z.number().nullish();
+// The `telemetry` event of `GET /api/events` and `GET /api/telemetry` (app/telemetry.py snapshot()).
+export const studioTelemetrySchema = z.looseObject({
+  gpu: z.looseObject({ util_pct: reading, temp_c: reading, power_w: reading }).nullish(),
+  memory: z.looseObject({ total_mb: reading, available_mb: reading, used_pct: reading }).nullish(),
+  disk: z.looseObject({ free_gb: reading, total_gb: reading, used_pct: reading }).nullish(),
+  jobs: z
+    .looseObject({
+      running: z.number(),
+      queued: z.number(),
+      current: z.looseObject({ title: z.string().nullish(), progress: studioJobSchema.shape.progress.catch(null) }).nullish(),
+    })
+    .nullish(),
+  // Studio's own warnings: a full disk, low memory, a hot GPU, the workload governor.
+  warnings: z.array(z.string()).catch([]),
+});
+export type StudioTelemetry = z.infer<typeof studioTelemetrySchema>;
+
+// `GET /api/discover` (app/discover.py state()): every file an engine needs, found or not. On a Spark or a Mac, a need
+// that is a model carries `model` (a key of app/model_catalog.json) and `model_metadata.label` (model_metadata.py).
+// `state` "expected" means the file is where Studio looks for it.
+export const studioNeedSchema = z.looseObject({
+  id: z.string(),
+  label: z.string(),
+  engine: z.string(),
+  state: z.string(),
+  model: z.string().nullish(),
+  model_metadata: z.looseObject({ label: z.string() }).nullish(),
+  install: z.looseObject({ size_gb: z.number().nullish() }).nullish(),
+});
+export type StudioNeed = z.infer<typeof studioNeedSchema>;
+// One odd need must not hide the others.
+export const studioDiscoverSchema = z.looseObject({
+  needs: z
+    .array(z.unknown())
+    .transform((items) => items.flatMap((item) => studioNeedSchema.safeParse(item).data ?? [])),
+});
+export type StudioDiscover = z.infer<typeof studioDiscoverSchema>;

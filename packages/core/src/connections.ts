@@ -15,8 +15,8 @@ function reaches(flow: Flow, start: string, target: string): boolean {
   return false;
 }
 
-// Whether `edge` may be added to `flow`.
-export function canConnect(flow: Flow, edge: Edge, caps: Capabilities): Check {
+// Whether `edge` may be added to `flow`. Without `caps`, a multi port's limit is not checked.
+export function canConnect(flow: Flow, edge: Edge, caps?: Capabilities): Check {
   const from = flow.nodes.find((node) => node.id === edge.from.node);
   const to = flow.nodes.find((node) => node.id === edge.to.node);
   if (from === undefined || to === undefined) return { ok: false, reason: 'Both nodes must be in the flow' };
@@ -29,7 +29,7 @@ export function canConnect(flow: Flow, edge: Edge, caps: Capabilities): Check {
   }
   const taken = flow.edges.filter((other) => other.to.node === to.id && other.to.port === port.id);
   if (taken.some((other) => other.from.node === from.id)) return { ok: false, reason: 'Already connected' };
-  const max = port.multi ? (port.max?.(caps) ?? Infinity) : 1;
+  const max = port.multi ? ((caps && port.max?.(caps)) ?? Infinity) : 1;
   if (taken.length >= max) return { ok: false, reason: `${port.id} takes at most ${max}` };
   if (reaches(flow, to.id, from.id)) return { ok: false, reason: 'That would make a loop' };
   return { ok: true };

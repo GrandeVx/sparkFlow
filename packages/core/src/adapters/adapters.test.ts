@@ -19,7 +19,7 @@ describe('image adapter', () => {
       ok: true,
       request: {
         kind: 'scout',
-        params: { prompt: 'a fox', count: 1, preset: 'small', image_model: 'qwen', seed: 7, preview: true },
+        params: { prompt: 'a fox', count: 1, width: 1344, height: 768, image_model: 'qwen', seed: 7, preview: true },
       },
     });
   });
@@ -47,6 +47,7 @@ describe('image adapter', () => {
           images: ['scouts/1.png', 'scouts/2.png'],
           prompt: 'a fox',
           image_model: 'qwen',
+          size: 'source',
           seed: 7,
           preview: true,
         },
@@ -54,21 +55,34 @@ describe('image adapter', () => {
     });
   });
 
-  it('refuses a missing prompt, too many pictures, unknown options and a bad seed', () => {
+  it('refuses a missing prompt, too many pictures and a bad seed', () => {
     expect(errorsOf(buildRequest(image({ prompt: '' }), {}, caps))).toEqual(['Write a prompt or connect a Text node']);
     expect(errorsOf(buildRequest(image(), { images: pics(11) }, caps))).toEqual(['An edit takes at most 10 pictures']);
-    expect(errorsOf(buildRequest(image({ params: { seed: 7, image_model: 'flux3k-fast' } }), {}, caps))).toEqual([
-      'Studio does not offer image_model flux3k-fast',
-    ]);
-    expect(errorsOf(buildRequest(image({ params: { preset: 'huge' } }), {}, caps))).toEqual([
-      'seed is a whole number from 0',
-      'Studio does not offer preset huge',
-    ]);
+    expect(errorsOf(buildRequest(image({ params: { size: '1024x1024' } }), {}, caps))).toEqual(['seed is a whole number from 0']);
     const notReady = { ...caps, edit: { ...caps.edit, ready: false, why: 'no edit model', models: [] } };
     expect(errorsOf(buildRequest(image(), { images: pics(1) }, notReady))).toEqual([
       'no edit model',
       'Studio offers no image_model here',
     ]);
+  });
+
+  it('sends what the params bar shows: Studio\'s default for an option it no longer offers', () => {
+    const stale = buildRequest(image({ params: { seed: 7, image_model: 'flux3k-fast', size: 'huge' } }), {}, caps);
+    expect(stale.ok && stale.request.params).toMatchObject({ image_model: 'qwen', width: 1344, height: 768 });
+  });
+
+  it("edits with Qwen's base model the way Studio's edit page asks for it", () => {
+    const full = { id: 'qwen-full', label: 'Qwen 2.1 Full', note: '40 steps' };
+    const based = { state: { ...caps.state, image_models: [...caps.state.image_models, full] }, edit: { ...caps.edit, base: true } };
+    const built = buildRequest(image({ params: { seed: 7, image_model: 'qwen-full' } }), { images: pics(1) }, based);
+    expect(built.ok && built.request.params).toMatchObject({ image_model: 'qwen', base: true });
+  });
+
+  it('sends a chosen picture size, and an edit at about a resolution', () => {
+    const square = buildRequest(image({ params: { seed: 7, size: '1024x1024' } }), {}, caps);
+    expect(square.ok && square.request.params).toMatchObject({ width: 1024, height: 1024 });
+    const edit = buildRequest(image({ params: { seed: 7, size: 768 } }), { images: pics(1) }, caps);
+    expect(edit.ok && edit.request.params).toMatchObject({ size: 'model', resolution: 768 });
   });
 });
 
@@ -129,9 +143,8 @@ describe('video adapter', () => {
       'MiniMax H3 Ref2VA is not installed in Studio',
       'Studio takes no reference videos or audio here',
     ]);
-    expect(errorsOf(buildRequest(video({ params: { seed: 7, seconds: 7 } }), {}, caps))).toEqual([
-      'Studio does not offer seconds 7',
-    ]);
+    const stale = buildRequest(video({ params: { seed: 7, seconds: 7 } }), {}, caps);
+    expect(stale.ok && stale.request.params['seconds']).toBe(5);
   });
 });
 

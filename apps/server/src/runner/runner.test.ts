@@ -4,7 +4,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFlowStore, type FlowStore } from '../flows/store';
 import type { JobState, StudioClient } from '../studio-client';
 import { createRunner } from './runner';
@@ -48,9 +48,11 @@ let store: FlowStore;
 let studio: ReturnType<typeof fakeStudio>;
 let flowId = '';
 let tokens = 0;
+// Ends every job follower a test started, so none keeps polling into the next test.
+let stopped = new AbortController();
 
 const runnerOf = (overrides: Partial<Parameters<typeof createRunner>[0]> = {}) =>
-  createRunner({ store, studio: studio.client, pollMs: 1, seed: () => 42, token: () => `tok${++tokens}`, ...overrides });
+  createRunner({ store, studio: studio.client, pollMs: 1, seed: () => 42, token: () => `tok${++tokens}`, signal: stopped.signal, ...overrides });
 const nodeOf = async (id = 'i'): Promise<FlowNode | undefined> => (await store.get(flowId))?.nodes.find((n) => n.id === id);
 const done = (id: string, outputs = [`scouts/${id}/scout_s42.png`]) => studio.set(id, { status: 'done', outputs });
 // Neither running nor being submitted.
@@ -58,7 +60,7 @@ const expectIdle = (one: FlowNode | undefined) => {
   expect(one?.pendingJob).toBeUndefined();
   expect(one?.submitting).toBeUndefined();
 };
-const scout = { kind: 'scout', params: { prompt: 'a fox', count: 1, preset: 'small', image_model: 'qwen', seed: 42, preview: true } };
+const scout = { kind: 'scout', params: { prompt: 'a fox', count: 1, width: 1344, height: 768, image_model: 'qwen', seed: 42, preview: true } };
 
 // Stores `nodes` and `edges` as a flow with a server-made id.
 async function seed(nodes: FlowNode[], edges: Flow['edges'] = []): Promise<void> {
@@ -67,7 +69,10 @@ async function seed(nodes: FlowNode[], edges: Flow['edges'] = []): Promise<void>
   await store.update(flowId, () => makeFlow(nodes, edges, flowId));
 }
 
+afterEach(() => stopped.abort());
+
 beforeEach(async () => {
+  stopped = new AbortController();
   dataDir = await mkdtemp(path.join(tmpdir(), 'spark-flow-runner-'));
   store = createFlowStore(dataDir);
   studio = fakeStudio();
@@ -155,7 +160,7 @@ describe('runner: cancel and re-attach', () => {
   it('re-attaches to a pending job after a restart of our server', async () => {
     await runnerOf({ studio: { ...studio.client, job: never } }).run(flowId, 'i');
     done('job-1');
-    await createRunner({ store: createFlowStore(dataDir), studio: studio.client, pollMs: 1 }).reattach();
+    await createRunner({ store: createFlowStore(dataDir), studio: studio.client, pollMs: 1, signal: stopped.signal }).reattach();
     await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('ok'));
     expect((await nodeOf())?.pendingJob).toBeUndefined();
   });
@@ -327,9 +332,17 @@ describe('runner: ending', () => {
 
   it('gives up after the cap on a job stuck in an unknown status or a reply that never validates', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const runner = runnerOf({ maxPendingMs: 30 });
-    await runner.run(flowId, 'i');
-    studio.set('job-1', { status: 'paused' });
+    // Studio's job is in the unknown status from its first poll, however slowly the machine runs the test.
+    const submit = studio.client.submit;
+    const paused: StudioClient = {
+      ...studio.client,
+      submit: async (...args) => {
+        const answer = await submit(...args);
+        if (answer.ok) studio.set(answer.id, { status: 'paused' });
+        return answer;
+      },
+    };
+    await runnerOf({ studio: paused, maxPendingMs: 30 }).run(flowId, 'i');
     await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.error).toMatch(/^No result from Studio/));
     expect(log.mock.calls.filter(([line]) => String(line).includes('status we do not know'))).toHaveLength(1);
 

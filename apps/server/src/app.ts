@@ -19,7 +19,7 @@ export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flo
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
-  if (flows) app.route('/flows', flowRoutes(flows.store, flows.runner));
+  if (flows) app.route('/app-api/flows', flowRoutes(flows.store, flows.runner));
 
   const forward = studioProxy(studioUrl, fetchFn);
   for (const route of studioRoutes) {

@@ -1,8 +1,7 @@
 import type { FlowNode } from '../flow';
 import type { ResolvedInputs } from '../inputs';
-import type { ParamSpec } from '../options';
-import type { StudioRequest } from '../studio';
-import type { Capabilities } from '../studio';
+import { paramValue, type ParamSpec } from '../options';
+import type { Capabilities, StudioRequest } from '../studio';
 
 export type Built = { ok: true; request: StudioRequest } | { ok: false; errors: string[] };
 export type Adapter = (node: FlowNode, inputs: ResolvedInputs, caps: Capabilities) => Built;
@@ -20,12 +19,9 @@ export function pathsOf(inputs: ResolvedInputs, port: string): string[] {
   return (inputs[port] ?? []).flatMap((asset) => (asset.type === 'text' ? [] : [asset.path]));
 }
 
-// The node's value for `name`, or the default, checked against what Studio offers.
+// The node's value for `name` (see paramValue), or why there is none.
 export function choose(node: FlowNode, name: string, spec: ParamSpec | undefined): string | number | Error {
-  const value = node.params[name] ?? spec?.default ?? null;
-  if (value === null) return new Error(`Studio offers no ${name} here`);
-  const option = spec?.options.find((one) => one.value === value);
-  return option?.value ?? new Error(`Studio does not offer ${name} ${String(value)}`);
+  return paramValue(node.params, name, spec) ?? new Error(`Studio offers no ${name} here`);
 }
 
 // A whole number, or one written as digits (a text field's value).

@@ -60,6 +60,13 @@ describe('canConnect', () => {
     expect(canConnect(f, edge('u', 'v', 'first'), caps)).toMatchObject({ ok: false });
   });
 
+  it('checks types without capabilities, leaving out the limits that need them', () => {
+    const sources = Array.from({ length: 10 }, (_, i) => pictureNode(`p${i}`));
+    const full = flow([...nodes, ...sources], sources.slice(0, 9).map((one) => edge(one.id, 'v', 'refs')));
+    expect(canConnect(full, edge('p9', 'v', 'refs')).ok).toBe(true);
+    expect(canConnect(full, edge('t', 'v', 'first'))).toMatchObject({ ok: false });
+  });
+
   it('takes one edge on a single port and up to max on a multi port', () => {
     const single = flow(nodes, [edge('i', 'v', 'first')]);
     expect(canConnect(single, edge('i', 'v', 'last'), caps).ok).toBe(true);
@@ -142,8 +149,10 @@ describe('nodeOptions', () => {
     expect(video.params['quality']?.default).toBe('fh8');
     expect(video.params['seconds']?.options.map((o) => o.value)).toEqual([5, 8, 10, 15]);
     expect(video.limits).toEqual({ refs: 9, refVideos: 3, refAudios: 3 });
-    expect(nodeOptions('image', caps).params['preset']?.options[2]).toEqual({ value: 'p720', label: '1280×736' });
-    expect(Object.keys(nodeOptions('image', caps, true).params)).toEqual(['image_model']);
+    expect(video.params['preset']?.options[0]).toEqual({ value: 'small', label: '864×480', note: 'Small 864x480 (native)' });
+    expect(nodeOptions('image', caps).params['size']?.options.map((o) => o.value)).toEqual(['1344x768', '1664x928', '1024x1024', '768x1344']);
+    expect(Object.keys(nodeOptions('image', caps, true).params)).toEqual(['image_model', 'size']);
+    expect(nodeOptions('image', caps, true).params['size']?.default).toBe('source');
     const none = capabilitiesSchema.parse({ ...caps, state: { ...caps.state, image_models: [] } });
     expect(nodeOptions('image', none).params['image_model']?.default).toBeNull();
   });

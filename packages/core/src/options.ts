@@ -6,31 +6,76 @@ export type Choice = { value: string | number; label: string; note?: string };
 export type ParamSpec = { options: Choice[]; default: Choice['value'] | null };
 export type NodeOptions = { params: Record<string, ParamSpec>; limits: Record<string, number> };
 
+// The param that names a node's model: shown top right on the node and chosen in the model picker.
+// For Video it is Studio's `quality`, which picks the engine (FastH3 at 4, 8 or 20 passes, or MiniMax H3).
+export const modelParam: Partial<Record<NodeType, string>> = { image: 'image_model', video: 'quality' };
+
+// Hard-coded: Studio serves no list of picture sizes, its own page writes them down. These are the sizes of
+// app/static/index.html's "The picture" (Size); app/server.py build() takes any width and height that are
+// multiples of 16 from 256 to 2048 for a scout.
+export const pictureSizes: Choice[] = [
+  { value: '1344x768', label: '16:9', note: '1344 × 768' },
+  { value: '1664x928', label: '16:9 large', note: '1664 × 928' },
+  { value: '1024x1024', label: '1:1', note: '1024 × 1024' },
+  { value: '768x1344', label: '9:16', note: '768 × 1344' },
+];
+
+// Hard-coded likewise: the sizes of an edit's result on app/static/edit.js ("Size of the result"). "source" keeps the
+// edited picture's size; a number asks for about that many pixels squared, in the picture's shape
+// (app/picture_edit.py build(): `size: "model"` and `resolution`, a multiple of 32 from 512 to 1536).
+export const editSizes: Choice[] = [
+  { value: 'source', label: 'Same size', note: "The edited picture's own size" },
+  { value: 768, label: '≈768 px', note: 'About 768 × 768 pixels, faster' },
+  { value: 1024, label: '≈1024 px', note: 'About 1024 × 1024 pixels' },
+  { value: 1280, label: '≈1280 px', note: 'About 1280 × 1280 pixels, slower' },
+];
+
+// The value a node uses for `name`: its own while Studio still offers it, else Studio's default; null when Studio
+// offers none. The params bar shows it and the adapter sends it, so what is shown is what runs.
+export function paramValue(
+  params: Readonly<Record<string, string | number | boolean>>,
+  name: string,
+  spec: ParamSpec | undefined,
+): Choice['value'] | null {
+  const own = params[name];
+  return spec?.options.find((option) => option.value === own)?.value ?? spec?.default ?? null;
+}
+
 const spec = (options: Choice[]): ParamSpec => ({ options, default: options[0]?.value ?? null });
-const models = (list: Capabilities['edit']['models']): ParamSpec =>
-  spec(list.map((model) => ({ value: model.id, label: model.label, note: model.note })));
+const models = (list: Capabilities['edit']['models']): Choice[] =>
+  list.map((model) => ({ value: model.id, label: model.label, note: model.note }));
+
+// The models an edit can use: Studio's list, and Qwen 2.1 Full when the edit says its base model is installed,
+// which app/picture_edit.py build() runs as Qwen with `base`.
+function editModels(caps: Capabilities): Choice[] {
+  const full = caps.edit.base ? caps.state.image_models.filter((model) => model.id === 'qwen-full') : [];
+  return models([...caps.edit.models, ...full]);
+}
+
+// "FastH3: 8 passes, sparse attention" -> "FastH3: 8 passes", noted "sparse attention".
+function quality([value, text]: [string, string]): Choice {
+  const [label = text, ...rest] = text.split(', ');
+  return rest.length > 0 ? { value, label, note: rest.join(', ') } : { value, label };
+}
 
 function params(type: NodeType, caps: Capabilities, editing: boolean): Record<string, ParamSpec> {
   const { state } = caps;
   switch (type) {
     case 'image':
-      // An edit keeps its source picture's size, so only a new picture has a size to pick.
       return editing
-        ? { image_model: models(caps.edit.models) }
-        : {
-            image_model: models(state.image_models),
-            preset: spec(
-              Object.entries(state.presets).map(([value, preset]) => ({
-                value,
-                label: `${preset.start[0]}×${preset.start[1]}`,
-              })),
-            ),
-          };
+        ? { image_model: spec(editModels(caps)), size: spec(editSizes) }
+        : { image_model: spec(models(state.image_models)), size: spec(pictureSizes) };
     case 'video':
       return {
-        preset: spec(Object.entries(state.presets).map(([value, preset]) => ({ value, label: preset.label }))),
-        quality: spec(Object.entries(state.qualities).map(([value, label]) => ({ value, label }))),
-        seconds: spec(Object.keys(state.durations).map((seconds) => ({ value: Number(seconds), label: `${seconds} s` }))),
+        quality: spec(Object.entries(state.qualities).map(quality)),
+        preset: spec(
+          Object.entries(state.presets).map(([value, preset]) => ({
+            value,
+            label: `${preset.size[0]}×${preset.size[1]}`,
+            note: preset.label,
+          })),
+        ),
+        seconds: spec(Object.keys(state.durations).map((seconds) => ({ value: Number(seconds), label: `${seconds}s` }))),
       };
     case 'text':
     case 'upload':

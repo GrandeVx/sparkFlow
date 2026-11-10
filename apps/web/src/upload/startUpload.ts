@@ -1,8 +1,9 @@
-import { assetFromPath } from '@spark-flow/core';
+import { assetFromPath, uploadSuffixes } from '@spark-flow/core';
 import { uploadFile } from '../api/upload';
 import { useCanvas } from '../canvas/store';
 
-export const ACCEPT = 'image/*,video/*,audio/*';
+// The suffixes Studio takes, for the file picker.
+export const ACCEPT = Object.values(uploadSuffixes).flat().join(',');
 
 // Whether Studio takes a file of this name.
 export const isUploadable = (file: File) => assetFromPath(file.name) !== null;

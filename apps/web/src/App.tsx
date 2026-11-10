@@ -5,11 +5,15 @@ import { openLatestFlow } from './api/flows';
 import { Canvas } from './canvas/Canvas';
 import { useCanvas } from './canvas/store';
 import { useAutosave } from './flow/autosave';
+import { useRunSync } from './run/runs';
+import { useStudioEvents } from './status/live';
 
 export function App() {
   const opened = useQuery({ queryKey: ['flow', 'latest'], queryFn: openLatestFlow, staleTime: Infinity, retry: 1 });
   const flowId = useCanvas((state) => state.meta?.id);
   useAutosave();
+  useRunSync();
+  useStudioEvents();
 
   useEffect(() => {
     if (opened.data) useCanvas.getState().load(opened.data);

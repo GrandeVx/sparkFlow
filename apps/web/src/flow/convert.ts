@@ -45,12 +45,21 @@ export function toFlow(meta: FlowMeta, nodes: readonly CanvasNode[], edges: read
   return { ...meta, nodes: nodes.map(toFlowNode), edges: edges.map(toFlowEdge) };
 }
 
+// Objects with their keys sorted, so equal flows give equal JSON whatever order their keys were built in.
+const sortedKeys = (_key: string, value: unknown): unknown =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    : value;
+
 // What the client owns in a flow: a change here needs a save. Runner fields and save bookkeeping are left out.
 export function docKey({ name, viewport, nodes, edges }: Flow): string {
-  return JSON.stringify({
-    name,
-    viewport,
-    nodes: nodes.map((node) => ({ ...node, generations: [], pendingJob: undefined })),
-    edges,
-  });
+  return JSON.stringify(
+    {
+      name,
+      viewport,
+      nodes: nodes.map((node) => ({ ...node, generations: [], pendingJob: undefined, submitting: undefined })),
+      edges,
+    },
+    sortedKeys,
+  );
 }

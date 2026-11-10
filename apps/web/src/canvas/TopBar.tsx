@@ -1,6 +1,7 @@
 import { useReactFlow, useStore } from '@xyflow/react';
-import { ChevronDown, Cloud, CloudOff, LoaderCircle } from 'lucide-react';
+import { ChevronDown, CircleAlert, Cloud, CloudOff, LoaderCircle } from 'lucide-react';
 import { useState } from 'react';
+import { StatusChip } from '../status/StatusChip';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../ui/Menu';
 import { useCanvas, type SaveStatus } from './store';
 
@@ -41,22 +42,26 @@ const statusView: Record<SaveStatus, { label: string; icon: typeof Cloud }> = {
   saved: { label: 'Saved', icon: Cloud },
   saving: { label: 'Saving', icon: LoaderCircle },
   offline: { label: 'Offline', icon: CloudOff },
+  failed: { label: 'Not saved', icon: CircleAlert },
 };
 
-// Top right: save status and zoom.
+// Top right: the Spark's status, save status and zoom.
 export function ViewPill() {
   const status = useCanvas((state) => state.saveStatus);
+  const error = useCanvas((state) => state.saveError);
   const zoom = useStore((state) => state.transform[2]);
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
   const { label, icon: Icon } = statusView[status];
   return (
     <div className={`${pill} right-4 px-1.5`}>
+      <StatusChip />
+      <span className="mx-1 h-6 w-px bg-line" />
       <span
         role="status"
-        className={`flex items-center gap-2 px-2.5 text-[13px] ${status === 'offline' ? 'text-danger' : 'text-fg-muted'}`}
+        className={`flex items-center gap-2 px-2.5 text-[13px] ${status === 'offline' || status === 'failed' ? 'text-danger' : 'text-fg-muted'}`}
       >
         <Icon className={`size-4 ${status === 'saving' ? 'animate-spin' : ''}`} strokeWidth={1.75} />
-        {label}
+        {status === 'failed' && error ? `${label}: ${error}` : label}
       </span>
       <span className="mx-1 h-6 w-px bg-line" />
       <Menu>

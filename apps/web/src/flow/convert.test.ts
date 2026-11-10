@@ -59,6 +59,11 @@ describe('flow <-> canvas', () => {
     expect(toCanvas(stored).edges.map((edge) => edge.data?.type)).toEqual(['text', 'image', 'video']);
   });
 
+  it("gives a loaded flow the key it was stored under, whatever order the server's keys come in", () => {
+    const { meta, nodes, edges } = toCanvas(stored);
+    expect(docKey(toFlow(meta, nodes, edges))).toBe(docKey(stored));
+  });
+
   it('ignores runner fields when deciding whether to save', () => {
     const ran = { ...stored, rev: 9, nodes: stored.nodes.map((node) => ({ ...node, generations: [] })) };
     expect(docKey(ran)).toBe(docKey(stored));

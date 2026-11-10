@@ -6,7 +6,8 @@ import { nodeCatalog } from './catalog';
 
 type Snapshot = { nodes: CanvasNode[]; edges: CanvasEdge[] };
 export type Upload = { progress: number; error?: string };
-export type SaveStatus = 'saved' | 'saving' | 'offline';
+// `offline`: the server did not answer, saving retries. `failed`: the server refused the save (see saveError).
+export type SaveStatus = 'saved' | 'saving' | 'offline' | 'failed';
 
 type CanvasState = {
   meta: FlowMeta | null;
@@ -17,13 +18,21 @@ type CanvasState = {
   // The docKey of the last flow the server confirmed.
   savedKey: string;
   saveStatus: SaveStatus;
+  // Why the server refused the last save, in plain words; null unless saveStatus is `failed`.
+  saveError: string | null;
   uploads: Record<string, Upload>;
   tool: 'select' | 'hand';
+  // The sequence number (see `nextRequest`) of the server answer whose runner fields are shown.
+  runnerSeq: number;
 
-  load(flow: Flow): void;
-  // A save went through: take the new rev and the runner's fields, keep local edits made meanwhile.
-  saved(flow: Flow, key: string): void;
-  setSaveStatus(status: SaveStatus): void;
+  // `seq`: the sequence number of the request that brought `flow`; 0 for the first load.
+  load(flow: Flow, seq?: number): void;
+  // A save went through: take the new rev, and the runner's fields unless a newer answer brought them already;
+  // keep local edits made meanwhile.
+  saved(flow: Flow, key: string, seq: number): void;
+  // The server's copy, read while nodes run: take only the runner's fields, unless a newer answer brought them.
+  synced(flow: Flow, seq: number): void;
+  setSaveStatus(status: SaveStatus, error?: string): void;
   setTool(tool: CanvasState['tool']): void;
   setName(name: string): void;
   setViewport(viewport: FlowMeta['viewport']): void;
@@ -34,7 +43,10 @@ type CanvasState = {
   addNode(type: NodeType, position: XYPosition): string;
   addEdge(edge: { source: string; target: string; port: string; type: PortType }): void;
   updateNode(id: string, patch: Partial<NodeData>): void;
-  removeNode(id: string): void;
+  // `forget`: also drop them from undo history, for nodes whose runs the server deletes with them: undo would
+  // bring back a node the server no longer has.
+  removeNodes(ids: readonly string[], forget: boolean): void;
+  // Removes the selected nodes and edges, as one undo step.
   removeSelection(): void;
   duplicateSelection(): void;
   undo(): void;
@@ -45,14 +57,51 @@ type CanvasState = {
 const HISTORY = 100;
 const graph = (state: CanvasState): Snapshot => ({ nodes: state.nodes, edges: state.edges });
 
-// Undo restores the graph, not the runner's record: generations and pending jobs stay as the server last said.
-function restore(snapshot: Snapshot, current: CanvasNode[]): Snapshot {
-  const live = new Map(current.map((node) => [node.id, node.data]));
+type RunnerFields = Pick<NodeData, 'generations' | 'pendingJob' | 'submitting'>;
+
+// Whether two copies of a node's runner fields say the same: generations are only ever added, never changed.
+const sameRuns = (a: RunnerFields, b: RunnerFields) =>
+  a.pendingJob?.jobId === b.pendingJob?.jobId &&
+  a.submitting?.token === b.submitting?.token &&
+  a.generations.length === b.generations.length &&
+  a.generations.every((one, index) => one.id === b.generations[index]?.id && one.status === b.generations[index]?.status);
+
+// `nodes` with the runner's fields of `from`, for the nodes it has: the server owns them. Nodes whose runs did not
+// change stay the same objects, so a read while something runs does not re-render every node.
+function withRunnerFields(nodes: CanvasNode[], from: ReadonlyMap<string, RunnerFields>): CanvasNode[] {
+  const next = nodes.map((node) => {
+    const runner = from.get(node.id);
+    return runner && !sameRuns(node.data, runner)
+      ? { ...node, data: { ...node.data, generations: runner.generations, pendingJob: runner.pendingJob, submitting: runner.submitting } }
+      : node;
+  });
+  return next.every((node, index) => node === nodes[index]) ? nodes : next;
+}
+const byId = (nodes: Flow['nodes']) => new Map(nodes.map((node) => [node.id, node]));
+const dataById = (nodes: readonly CanvasNode[]) => new Map(nodes.map((node) => [node.id, node.data]));
+
+// Saves and reads of the flow can answer out of order: each takes a number when it is sent, and an answer older
+// than the one shown cannot bring back older runner fields (a cleared job, a missing generation).
+let requests = 0;
+export const nextRequest = () => ++requests;
+
+// Undo and redo change the graph only: which nodes there are, where, and the edges. A node still on the canvas
+// keeps what it holds now (prompt, params, name, file, chosen output, runs); edits to those have no undo step.
+function restore(snapshot: Snapshot, current: readonly CanvasNode[]): Snapshot {
+  const now = dataById(current);
   const nodes = snapshot.nodes.map((node) => {
-    const now = live.get(node.id);
-    return now ? { ...node, data: { ...node.data, generations: now.generations, pendingJob: now.pendingJob } } : node;
+    const data = now.get(node.id);
+    return data ? { ...node, data } : node;
   });
   return { nodes, edges: snapshot.edges };
+}
+
+// `snapshot` without the nodes `gone` and their edges.
+function without(snapshot: Snapshot, gone: ReadonlySet<string>): Snapshot {
+  return {
+    nodes: snapshot.nodes.filter((node) => !gone.has(node.id)),
+    edges: snapshot.edges.filter((edge) => !gone.has(edge.source) && !gone.has(edge.target)),
+  };
 }
 
 export const useCanvas = create<CanvasState>()((set, get) => {
@@ -68,28 +117,54 @@ export const useCanvas = create<CanvasState>()((set, get) => {
     future: [],
     savedKey: '',
     saveStatus: 'saved',
+    saveError: null,
     uploads: {},
     tool: 'select',
+    runnerSeq: 0,
 
-    load(flow) {
-      set({ ...toCanvas(flow), past: [], future: [], savedKey: docKey(flow), saveStatus: 'saved' });
+    load(flow, seq = 0) {
+      set((state) => {
+        const canvas = toCanvas(flow);
+        // The flow wins, but runner fields older than the ones shown do not come back with it.
+        const older = seq !== 0 && seq <= state.runnerSeq;
+        return {
+          ...canvas,
+          nodes: older ? withRunnerFields(canvas.nodes, dataById(state.nodes)) : canvas.nodes,
+          past: [],
+          future: [],
+          savedKey: docKey(flow),
+          saveStatus: 'saved',
+          saveError: null,
+          runnerSeq: Math.max(state.runnerSeq, seq),
+        };
+      });
     },
 
-    saved(flow, key) {
-      const byId = new Map(flow.nodes.map((node) => [node.id, node]));
-      set((state) => ({
-        savedKey: key,
-        meta: state.meta && { ...state.meta, rev: flow.rev, updatedAt: flow.updatedAt, studioVersion: flow.studioVersion },
-        nodes: state.nodes.map((node) => {
-          const server = byId.get(node.id);
-          return server
-            ? { ...node, data: { ...node.data, generations: server.generations, pendingJob: server.pendingJob } }
-            : node;
-        }),
-      }));
+    saved(flow, key, seq) {
+      set((state) => {
+        const newer = seq > state.runnerSeq;
+        return {
+          savedKey: key,
+          // Only saves change rev, and they run one at a time: this one's rev is always the newest.
+          meta: state.meta && { ...state.meta, rev: flow.rev, updatedAt: flow.updatedAt, studioVersion: flow.studioVersion },
+          ...(newer ? { nodes: withRunnerFields(state.nodes, byId(flow.nodes)), runnerSeq: seq } : {}),
+        };
+      });
     },
 
-    setSaveStatus: (saveStatus) => set({ saveStatus }),
+    synced(flow, seq) {
+      set((state) =>
+        state.meta?.id === flow.id && seq > state.runnerSeq
+          ? {
+              meta: { ...state.meta, studioVersion: flow.studioVersion },
+              nodes: withRunnerFields(state.nodes, byId(flow.nodes)),
+              runnerSeq: seq,
+            }
+          : {},
+      );
+    },
+
+    setSaveStatus: (saveStatus, error) => set({ saveStatus, saveError: error ?? null }),
     setTool: (tool) => set({ tool }),
     setName: (name) => set((state) => ({ meta: state.meta && { ...state.meta, name } })),
     setViewport: (viewport) => set((state) => ({ meta: state.meta && { ...state.meta, viewport } })),
@@ -131,11 +206,15 @@ export const useCanvas = create<CanvasState>()((set, get) => {
         nodes: state.nodes.map((node) => (node.id === id ? { ...node, data: { ...node.data, ...patch } } : node)),
       })),
 
-    removeNode: (id) =>
-      edit((state) => ({
-        nodes: state.nodes.filter((node) => node.id !== id),
-        edges: state.edges.filter((edge) => edge.source !== id && edge.target !== id),
-      })),
+    removeNodes(ids, forget) {
+      const gone = new Set(ids);
+      if (!forget) return edit((state) => without(graph(state), gone));
+      set((state) => ({
+        ...without(graph(state), gone),
+        past: state.past.map((snapshot) => without(snapshot, gone)),
+        future: state.future.map((snapshot) => without(snapshot, gone)),
+      }));
+    },
 
     removeSelection() {
       const { nodes, edges } = get();
@@ -154,7 +233,7 @@ export const useCanvas = create<CanvasState>()((set, get) => {
         type: node.type,
         position: { x: node.position.x + 40, y: node.position.y + 40 },
         selected: true,
-        data: { ...node.data, generations: [], pendingJob: undefined, selected: undefined },
+        data: { ...node.data, generations: [], pendingJob: undefined, submitting: undefined, selected: undefined },
       }));
       edit((state) => ({ nodes: [...state.nodes.map((node) => ({ ...node, selected: false })), ...copies] }));
     },

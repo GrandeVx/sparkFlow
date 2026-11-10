@@ -8,6 +8,6 @@ const server = { target: 'http://127.0.0.1:7880', changeOrigin: false };
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    proxy: { '/api': server, '/files': server, '/flows': server, '/health': server },
+    proxy: { '/api': server, '/files': server, '/app-api': server, '/health': server },
   },
 });

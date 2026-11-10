@@ -23,6 +23,8 @@
   --color-fg-muted: #a6a6ad;
   --color-fg-subtle: #6e6e76;
   --color-danger: #f0716b;
+  /* Studio's own warnings only. */
+  --color-warning: #e8b04b;
 
   /* The inverted button (Run). */
   --color-on-light: #111113;

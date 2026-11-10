@@ -4,10 +4,10 @@ import { toFlowNode, type CanvasNode } from '../flow/convert';
 
 // How each node type is named and drawn.
 export const nodeCatalog: Record<NodeType, { label: string; menu: string; icon: LucideIcon; width: number }> = {
-  image: { label: 'Image', menu: 'Image generation', icon: ImageIcon, width: 360 },
-  video: { label: 'Video', menu: 'Video generation', icon: Clapperboard, width: 360 },
-  text: { label: 'Text', menu: 'Text', icon: Type, width: 300 },
-  upload: { label: 'Upload', menu: 'Upload media', icon: Upload, width: 300 },
+  image: { label: 'Image', menu: 'Image generation', icon: ImageIcon, width: 440 },
+  video: { label: 'Video', menu: 'Video generation', icon: Clapperboard, width: 440 },
+  text: { label: 'Text', menu: 'Text', icon: Type, width: 340 },
+  upload: { label: 'Upload', menu: 'Upload media', icon: Upload, width: 320 },
 };
 
 export const portIcon: Record<PortType, LucideIcon> = { image: ImageIcon, video: Clapperboard, audio: AudioLines, text: Type };
@@ -18,16 +18,6 @@ export const portBg: Record<PortType, string> = {
   video: 'bg-port-video',
   audio: 'bg-port-audio',
   text: 'bg-port-text',
-};
-
-export const portLabel: Record<string, string> = {
-  prompt: 'Prompt',
-  images: 'Images',
-  first: 'First frame',
-  last: 'Last frame',
-  refs: 'Reference images',
-  refVideos: 'Reference videos',
-  refAudios: 'Reference audio',
 };
 
 // The type a handle carries: a node's output, or one of its input ports.

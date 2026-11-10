@@ -35,6 +35,8 @@ type RunnerOptions = {
   maxPendingMs?: number;
   seed?: () => number;
   token?: () => string;
+  // Stops following jobs once aborted (tests; a server shutting down).
+  signal?: AbortSignal;
 };
 
 const fail = (status: ContentfulStatusCode, error: string, problems?: InputProblem[]): RunnerResult => ({
@@ -54,6 +56,7 @@ export function createRunner({
   maxPendingMs = 24 * 60 * 60 * 1000,
   seed = () => randomInt(2 ** 31),
   token = () => randomBytes(4).toString('hex'),
+  signal,
 }: RunnerOptions): Runner {
   // Job ids and submit tokens being followed, so each is followed once.
   const following = new Set<string>();
@@ -81,7 +84,7 @@ export function createRunner({
   function track(flowId: string, nodeId: string, pending: PendingJob): void {
     once(pending.jobId, async () => {
       const logged = new Set<string>();
-      for (let failing = false; ; await sleep(pollMs)) {
+      for (let failing = false; signal?.aborted !== true; await sleep(pollMs)) {
         const job = await studio.job(pending.jobId).then(
           (found) => ({ found }),
           (error: unknown) => {
@@ -149,7 +152,7 @@ export function createRunner({
   // Settles a marker whose post had no clear answer: adopt the job Studio holds under its title, or clear it.
   function reconcile(flowId: string, nodeId: string, marker: Submitting): void {
     once(marker.token, async () => {
-      for (let failing = false; ; await sleep(pollMs)) {
+      for (let failing = false; signal?.aborted !== true; await sleep(pollMs)) {
         const jobs = await studio.jobs().catch((error: unknown) => {
           if (!failing) console.error(`[runner] reading Studio's jobs failed, retrying:`, error);
           return null;
