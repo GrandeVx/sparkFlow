@@ -7,9 +7,10 @@ Updated at the end of every task. Requirements live in `docs/PRD.md`.
 | Item | State |
 |---|---|
 | PRD, roadmap, project CLAUDE.md | done |
-| Monorepo scaffold (`apps/web`, `apps/server`, `packages/core`) | in progress |
-| Server: allowlisted proxy to Studio, SSE pass-through, `Range` on `/files` | in progress |
-| Proxy check against the real Spark (state, SSE, upload) | pending |
+| Monorepo scaffold (`apps/web`, `apps/server`, `packages/core`) | done |
+| Server: allowlisted proxy to Studio, SSE pass-through, `Range` on `/files` | done, reviewed |
+| Proxy check against the real Spark: state, SSE, `Range` on a video | done |
+| Upload through the proxy against the real Spark | pending: writes held back while the user renders |
 | One image job end to end through the proxy | blocked: GPU busy with the user's own render |
 | Pin Studio's version (automatic updates off) | waiting for user approval of the exact change |
 
@@ -20,6 +21,7 @@ Updated at the end of every task. Requirements live in `docs/PRD.md`.
 - Admin routes return 403 from every caller today: they require a `127.0.0.1` client and Studio listens only on the tailnet IP. Affects model install (M3) and the updater API.
 - Automatic updates are controlled by `{"automatic": false}` in the updater's `settings.json`; the API route for it is an admin route, so it has to be written on the box.
 - Node.js is not installed on the Spark for the service user.
+- When deployed, the hostname used to reach Spark Flow (for example `gx10-spark`) must be in `ALLOWED_HOSTS`; the server rejects any other `Host`.
 
 ## M1 — canvas
 
