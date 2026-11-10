@@ -23,11 +23,22 @@ Updated at the end of every task. Requirements live in `docs/PRD.md`.
 - Node.js is not installed on the Spark for the service user.
 - When deployed, the hostname used to reach Spark Flow (for example `gx10-spark`) must be in `ALLOWED_HOSTS`; the server rejects any other `Host`.
 
-## M1 — canvas
+## M1 — canvas (in progress)
 
-Design tokens, canvas, Image / Video / Text / Upload nodes, typed ports, per-node Run with progress and cancel, generation history, params bar with full model picker, toolbar, drag-and-drop, autosave, status chip.
+| Item | State |
+|---|---|
+| Flow schema, node and port model, connection validation, input resolution | done, reviewed |
+| Adapters for Image (`scout` / `edit`) and Video, options from Studio's capabilities | done, reviewed |
+| Flow storage and `/flows` routes; runner with re-attach and orphan recovery | done, reviewed |
+| Design tokens, canvas, Image / Video / Text / Upload nodes, typed handles and edges, add-node menu, upload by picker and drag-and-drop, autosave, undo | done, review pending |
+| Run wired to the runner: progress, cancel, generation history | in progress |
+| Params bar with the full model picker (installed and not installed) | in progress |
+| Spark status chip | in progress |
+| End-to-end check: Text → Image → Video from the Mac; reload mid-job; Studio restart | pending |
 
-Done when: Text → Image → Video runs from the Mac; reloading mid-job re-attaches; restarting Studio keeps past generations.
+Known limits: a submit that times out while Studio is still validating can leave an untracked job; a job past the 24 h cap is recorded as an error but not cancelled in Studio.
+
+Finding: Studio on the Spark carries local changes to `app/server.py` and `app/static/index.html` (backups `*.before-h3` beside them), which add the `h3` quality that upstream 4.4.1 does not offer on a Spark.
 
 ## M2
 

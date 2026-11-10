@@ -1,0 +1,56 @@
+import { inputPort, type Edge as FlowEdge, type Flow, type FlowNode, type NodeType, type PortType } from '@spark-flow/core';
+import type { Edge, Node } from '@xyflow/react';
+
+// Everything a stored node has besides what React Flow keeps itself.
+export type NodeData = Omit<FlowNode, 'id' | 'type' | 'position'>;
+export type CanvasNode = Node<NodeData, NodeType>;
+// `type` colours the edge; it is derived from the target port and never stored.
+export type CanvasEdge = Edge<{ type: PortType }>;
+// The flow without its graph.
+export type FlowMeta = Omit<Flow, 'nodes' | 'edges'>;
+
+export const OUTPUT_HANDLE = 'out';
+
+export function toFlowNode(node: CanvasNode): FlowNode {
+  return { ...node.data, id: node.id, type: node.type ?? 'text', position: node.position };
+}
+
+export function toCanvasNode({ id, type, position, ...data }: FlowNode): CanvasNode {
+  return { id, type, position, data };
+}
+
+export function toCanvasEdge(edge: FlowEdge, nodes: readonly FlowNode[]): CanvasEdge {
+  const target = nodes.find((node) => node.id === edge.to.node);
+  const type = (target && inputPort(target.type, edge.to.port)?.type) ?? 'text';
+  return {
+    id: edge.id,
+    source: edge.from.node,
+    sourceHandle: OUTPUT_HANDLE,
+    target: edge.to.node,
+    targetHandle: edge.to.port,
+    type: 'typed',
+    data: { type },
+  };
+}
+
+export function toFlowEdge(edge: CanvasEdge): FlowEdge {
+  return { id: edge.id, from: { node: edge.source }, to: { node: edge.target, port: edge.targetHandle ?? '' } };
+}
+
+export function toCanvas({ nodes, edges, ...meta }: Flow): { meta: FlowMeta; nodes: CanvasNode[]; edges: CanvasEdge[] } {
+  return { meta, nodes: nodes.map(toCanvasNode), edges: edges.map((edge) => toCanvasEdge(edge, nodes)) };
+}
+
+export function toFlow(meta: FlowMeta, nodes: readonly CanvasNode[], edges: readonly CanvasEdge[]): Flow {
+  return { ...meta, nodes: nodes.map(toFlowNode), edges: edges.map(toFlowEdge) };
+}
+
+// What the client owns in a flow: a change here needs a save. Runner fields and save bookkeeping are left out.
+export function docKey({ name, viewport, nodes, edges }: Flow): string {
+  return JSON.stringify({
+    name,
+    viewport,
+    nodes: nodes.map((node) => ({ ...node, generations: [], pendingJob: undefined })),
+    edges,
+  });
+}

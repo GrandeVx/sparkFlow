@@ -1,0 +1,29 @@
+import type { PortType } from '@spark-flow/core';
+import { BaseEdge, getBezierPath, type ConnectionLineComponentProps, type EdgeProps } from '@xyflow/react';
+import type { CanvasEdge, CanvasNode } from '../flow/convert';
+import { handleType } from './catalog';
+
+const stroke = (type: PortType | null) => `var(--color-port-${type ?? 'text'})`;
+
+// A smooth curve in its port type's colour.
+export function TypedEdge({ id, data, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, interactionWidth }: EdgeProps<CanvasEdge>) {
+  const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  return <BaseEdge id={id} path={path} interactionWidth={interactionWidth ?? 16} style={{ stroke: stroke(data?.type ?? null), strokeWidth: 1.5 }} />;
+}
+
+export const edgeComponents = { typed: TypedEdge };
+
+// The edge being dragged: its type's colour, dashed and grey over a handle that refuses it.
+export function ConnectionLine({ fromX, fromY, toX, toY, fromPosition, toPosition, fromNode, fromHandle, connectionStatus }: ConnectionLineComponentProps<CanvasNode>) {
+  const [path] = getBezierPath({ sourceX: fromX, sourceY: fromY, sourcePosition: fromPosition, targetX: toX, targetY: toY, targetPosition: toPosition });
+  const refused = connectionStatus === 'invalid';
+  return (
+    <path
+      d={path}
+      fill="none"
+      strokeWidth={1.5}
+      strokeDasharray={refused ? '4 4' : undefined}
+      style={{ stroke: refused ? 'var(--color-fg-subtle)' : stroke(handleType(fromNode, fromHandle)) }}
+    />
+  );
+}

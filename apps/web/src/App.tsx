@@ -1,25 +1,34 @@
-import { studioStateSchema } from '@spark-flow/core';
 import { useQuery } from '@tanstack/react-query';
-
-async function fetchStudioState() {
-  const res = await fetch('/api/state');
-  if (!res.ok) throw new Error(`Studio state request failed (${res.status})`);
-  return studioStateSchema.parse(await res.json());
-}
+import { ReactFlowProvider } from '@xyflow/react';
+import { useEffect } from 'react';
+import { openLatestFlow } from './api/flows';
+import { Canvas } from './canvas/Canvas';
+import { useCanvas } from './canvas/store';
+import { useAutosave } from './flow/autosave';
 
 export function App() {
-  const state = useQuery({ queryKey: ['studio', 'state'], queryFn: fetchStudioState });
+  const opened = useQuery({ queryKey: ['flow', 'latest'], queryFn: openLatestFlow, staleTime: Infinity, retry: 1 });
+  const flowId = useCanvas((state) => state.meta?.id);
+  useAutosave();
 
+  useEffect(() => {
+    if (opened.data) useCanvas.getState().load(opened.data);
+  }, [opened.data]);
+
+  if (opened.isError) {
+    return (
+      <main className="flex h-full flex-col items-center justify-center gap-3 text-sm">
+        <p className="text-fg">Could not open a flow: {opened.error.message}</p>
+        <button type="button" onClick={() => void opened.refetch()} className="rounded-md bg-light px-3 py-1.5 font-medium text-on-light">
+          Try again
+        </button>
+      </main>
+    );
+  }
+  if (flowId === undefined) return <main className="flex h-full items-center justify-center text-sm text-fg-subtle">Opening your flow…</main>;
   return (
-    <main className="flex min-h-screen items-center justify-center bg-neutral-950 font-sans text-neutral-200">
-      {state.isPending && <p className="text-neutral-500">Connecting to Studio…</p>}
-      {state.isError && <p className="text-red-400">Could not reach Studio: {state.error.message}</p>}
-      {state.isSuccess && (
-        <div className="text-center">
-          <p className="text-lg">{state.data.platform_label}</p>
-          <p className="text-sm text-neutral-500">Studio {state.data.version}</p>
-        </div>
-      )}
-    </main>
+    <ReactFlowProvider>
+      <Canvas key={flowId} />
+    </ReactFlowProvider>
   );
 }
