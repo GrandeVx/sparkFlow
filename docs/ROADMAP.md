@@ -2,7 +2,7 @@
 
 Updated at the end of every task. Requirements live in `docs/PRD.md`.
 
-## M0 — spike (in progress)
+## M0 — spike (done 2026-11-10)
 
 | Item | State |
 |---|---|
@@ -10,9 +10,9 @@ Updated at the end of every task. Requirements live in `docs/PRD.md`.
 | Monorepo scaffold (`apps/web`, `apps/server`, `packages/core`) | done |
 | Server: allowlisted proxy to Studio, SSE pass-through, `Range` on `/files` | done, reviewed |
 | Proxy check against the real Spark: state, SSE, `Range` on a video | done |
-| Upload through the proxy against the real Spark | pending: writes held back while the user renders |
-| One image job end to end through the proxy | blocked: GPU busy with the user's own render |
-| Pin Studio's version (automatic updates off) | waiting for user approval of the exact change |
+| Upload through the proxy against the real Spark | done |
+| One image job end to end through the proxy | done: `scout` with `qwen`, 20 s, output served with `Range` |
+| Pin Studio's version (automatic updates off) | done: `{"automatic": false}` in `data/.studio-updates/7572eee5f03fe5ac/settings.json`, read back with Studio's own `Manager.automatic()` |
 
 ### Findings (2026-11-10)
 
@@ -49,6 +49,5 @@ Done when: an mp4 is exported; a model is deleted and the freed space is reporte
 
 ## Decisions needing the user
 
-- Approve writing the updater setting on the Spark (M0).
 - Approve installing Node.js on the Spark and our service on port 7880 (after M1).
 - Model install path: bind Studio to `127.0.0.1` with Spark Flow as the only door, or `tailscale serve` (M3).
