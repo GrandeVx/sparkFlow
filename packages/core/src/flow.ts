@@ -1,0 +1,86 @@
+import { z } from 'zod';
+import { assetSchema, mediaAssetSchema } from './assets';
+import { inputPort, nodeTypeIds } from './nodes';
+import { studioRequestSchema } from './studio';
+
+// Flow, node, edge and job ids end up in file names and Studio URLs: keep them to a safe alphabet.
+export const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'an id is 1 to 64 letters, digits, _ or -');
+const isoSchema = z.iso.datetime();
+const pointSchema = z.object({ x: z.number(), y: z.number() });
+
+export const generationSchema = z.object({
+  id: idSchema,
+  createdAt: isoSchema,
+  status: z.enum(['ok', 'error', 'cancelled']),
+  // Exactly what was sent to Studio.
+  request: studioRequestSchema,
+  assets: z.array(assetSchema),
+  error: z.string().optional(),
+});
+export type Generation = z.infer<typeof generationSchema>;
+
+export const pendingJobSchema = z.object({ jobId: idSchema, request: studioRequestSchema, submittedAt: isoSchema });
+export type PendingJob = z.infer<typeof pendingJobSchema>;
+
+// Written before a job is posted; `title` (carrying `token`) finds the job in Studio's list if the post's answer is lost.
+export const submittingSchema = z.object({ token: idSchema, title: z.string(), request: studioRequestSchema, at: isoSchema });
+export type Submitting = z.infer<typeof submittingSchema>;
+
+export const flowNodeSchema = z.object({
+  id: idSchema,
+  type: z.enum(nodeTypeIds),
+  name: z.string(),
+  position: pointSchema,
+  // A Text node's output; the prompt of a node that generates.
+  prompt: z.string(),
+  params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
+  generations: z.array(generationSchema),
+  // The generation used as output; without one, the newest successful generation.
+  selected: idSchema.optional(),
+  pendingJob: pendingJobSchema.optional(),
+  submitting: submittingSchema.optional(),
+  // An Upload node's file.
+  asset: mediaAssetSchema.optional(),
+});
+export type FlowNode = z.infer<typeof flowNodeSchema>;
+
+export const edgeSchema = z.object({
+  id: idSchema,
+  from: z.object({ node: idSchema }),
+  to: z.object({ node: idSchema, port: z.string().min(1) }),
+});
+export type Edge = z.infer<typeof edgeSchema>;
+
+export const flowSchema = z
+  .object({
+    schema: z.literal(1),
+    id: idSchema,
+    name: z.string(),
+    updatedAt: isoSchema,
+    // Counts saves by the client; a save naming an older rev is refused.
+    rev: z.number().int().min(0),
+    // The Studio version of the latest run.
+    studioVersion: z.string().nullable(),
+    viewport: z.object({ x: z.number(), y: z.number(), zoom: z.number().positive() }),
+    nodes: z.array(flowNodeSchema),
+    edges: z.array(edgeSchema),
+  })
+  .superRefine((flow, ctx) => {
+    const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
+    const types = new Map(flow.nodes.map((node) => [node.id, node.type]));
+    if (types.size !== flow.nodes.length) fail('node ids repeat');
+    if (new Set(flow.edges.map((edge) => edge.id)).size !== flow.edges.length) fail('edge ids repeat');
+    const seen = new Set<string>();
+    for (const edge of flow.edges) {
+      const type = types.get(edge.to.node);
+      const port = type === undefined ? undefined : inputPort(type, edge.to.port);
+      const into = `${edge.to.node}/${edge.to.port}`;
+      if (!types.has(edge.from.node) || type === undefined) fail(`edge ${edge.id} names a node the flow does not have`);
+      else if (port === undefined) fail(`edge ${edge.id} goes into ${into}, which a ${type} node does not have`);
+      else if (edge.from.node === edge.to.node) fail(`edge ${edge.id} goes from a node into itself`);
+      else if (seen.has(`${edge.from.node}>${into}`)) fail(`edge ${edge.id} repeats another edge`);
+      else if (!port.multi && seen.has(into)) fail(`${into} takes one edge`);
+      seen.add(`${edge.from.node}>${into}`).add(into);
+    }
+  });
+export type Flow = z.infer<typeof flowSchema>;

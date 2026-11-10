@@ -1,0 +1,74 @@
+import type { Flow } from '@spark-flow/core';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp } from '../app';
+import type { Runner } from '../runner/runner';
+import { createFlowStore } from './store';
+
+const runner: Runner = {
+  run: async (flowId, nodeId) => ({ status: 202, body: { job: `${flowId}/${nodeId}` } }),
+  cancel: async () => ({ status: 409, body: { error: 'This node is not running' } }),
+  reattach: async () => undefined,
+  release: vi.fn(async () => undefined),
+};
+const json = (method: string, body: unknown, headers: Record<string, string> = {}) => ({
+  method,
+  body: typeof body === 'string' ? body : JSON.stringify(body),
+  headers: { 'content-type': 'application/json', ...headers },
+});
+
+let app: ReturnType<typeof createApp>;
+beforeEach(async () => {
+  const store = createFlowStore(await mkdtemp(path.join(tmpdir(), 'spark-flow-routes-')));
+  app = createApp({ studioUrl: 'http://studio.test', allowedHosts: ['localhost'], flows: { store, runner } });
+});
+
+describe('/flows', () => {
+  it('creates, lists, gets, replaces and deletes a flow', async () => {
+    const created = await app.request('/flows', json('POST', { name: 'Fox' }));
+    expect(created.status).toBe(201);
+    const flow = (await created.json()) as Flow;
+    expect(flow).toMatchObject({ schema: 1, name: 'Fox', rev: 0, nodes: [], edges: [] });
+
+    expect(await (await app.request('/flows')).json()).toEqual([
+      { id: flow.id, name: 'Fox', updatedAt: flow.updatedAt, cover: null },
+    ]);
+    expect(await (await app.request(`/flows/${flow.id}`)).json()).toEqual(flow);
+
+    const put = await app.request(`/flows/${flow.id}`, json('PUT', { ...flow, name: 'Fox 2' }));
+    expect(put.status).toBe(200);
+    expect(await put.json()).toMatchObject({ name: 'Fox 2', rev: 1 });
+    const stale = await app.request(`/flows/${flow.id}`, json('PUT', { ...flow, name: 'Fox 3' }));
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ flow: { name: 'Fox 2', rev: 1 } });
+
+    expect(runner.release).toHaveBeenLastCalledWith([]);
+    expect((await app.request(`/flows/${flow.id}`, { method: 'DELETE' })).status).toBe(204);
+    expect(runner.release).toHaveBeenCalledTimes(2);
+    expect((await app.request(`/flows/${flow.id}`)).status).toBe(404);
+  });
+
+  it('validates bodies and ids', async () => {
+    expect((await app.request('/flows', json('POST', '{'))).status).toBe(400);
+    const flow = (await (await app.request('/flows', json('POST', ''))).json()) as Flow;
+    expect(flow.name).toBe('Untitled flow');
+    expect((await app.request(`/flows/${flow.id}`, json('PUT', { ...flow, nodes: 'x' }))).status).toBe(400);
+    expect((await app.request(`/flows/${flow.id}`, json('PUT', { ...flow, id: 'other' }))).status).toBe(400);
+    expect((await app.request('/flows/..%2Fsecret')).status).toBe(404);
+  });
+
+  it('sits behind the request guard', async () => {
+    const res = await app.request('/flows', json('POST', {}, { host: 'localhost:7880', origin: 'http://evil.test' }));
+    expect(res.status).toBe(403);
+    expect((await app.request('/flows', { headers: { host: 'evil.test' } })).status).toBe(403);
+  });
+
+  it("answers run and cancel with the runner's result", async () => {
+    const run = await app.request('/flows/f1/nodes/n1/run', { method: 'POST' });
+    expect(run.status).toBe(202);
+    expect(await run.json()).toEqual({ job: 'f1/n1' });
+    expect((await app.request('/flows/f1/nodes/n1/cancel', { method: 'POST' })).status).toBe(409);
+  });
+});

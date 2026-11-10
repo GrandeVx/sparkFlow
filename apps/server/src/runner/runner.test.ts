@@ -1,0 +1,341 @@
+import type { Flow, FlowNode, StudioRequest } from '@spark-flow/core';
+import { caps, edge, flow as makeFlow, node, pictureNode } from '@spark-flow/core/fixtures';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFlowStore, type FlowStore } from '../flows/store';
+import type { JobState, StudioClient } from '../studio-client';
+import { createRunner } from './runner';
+
+type FakeJob = JobState & { title: string };
+
+// A Studio that keeps jobs in a map, like the real one keeps them in memory. Nothing here reaches the real one.
+function fakeStudio() {
+  let jobs = new Map<string, FakeJob>();
+  const sent: StudioRequest[] = [];
+  const put = (job: FakeJob) => (jobs = new Map([...jobs, [job.id, job]]));
+  const client: StudioClient = {
+    capabilities: async () => caps,
+    submit: async (request, title) => {
+      if (request.params['prompt'] === 'refuse me') return { ok: false, status: 429, error: 'the queue is full' };
+      sent.push(request);
+      const id = `job-${sent.length}`;
+      put({ id, title, status: 'queued', outputs: [], error: null });
+      return { ok: true, id };
+    },
+    jobs: async () => [...jobs.values()].map(({ id, title }) => ({ id, title })),
+    job: async (id) => jobs.get(id) ?? null,
+    cancel: async (id) => {
+      const job = jobs.get(id);
+      if (job === undefined) return { ok: false, status: 404, error: 'no such job' };
+      put({ ...job, status: 'cancelled' });
+      return { ok: true };
+    },
+  };
+  const set = (id: string, change: Partial<FakeJob>) => {
+    const job = jobs.get(id);
+    if (job === undefined) throw new Error(`no job ${id}`);
+    put({ ...job, ...change });
+  };
+  return { client, sent, set, status: (id: string) => jobs.get(id)?.status, titles: () => [...jobs.values()].map((j) => j.title), restart: () => (jobs = new Map()) };
+}
+
+const never = () => new Promise<never>(() => undefined);
+let dataDir = '';
+let store: FlowStore;
+let studio: ReturnType<typeof fakeStudio>;
+let flowId = '';
+let tokens = 0;
+
+const runnerOf = (overrides: Partial<Parameters<typeof createRunner>[0]> = {}) =>
+  createRunner({ store, studio: studio.client, pollMs: 1, seed: () => 42, token: () => `tok${++tokens}`, ...overrides });
+const nodeOf = async (id = 'i'): Promise<FlowNode | undefined> => (await store.get(flowId))?.nodes.find((n) => n.id === id);
+const done = (id: string, outputs = [`scouts/${id}/scout_s42.png`]) => studio.set(id, { status: 'done', outputs });
+// Neither running nor being submitted.
+const expectIdle = (one: FlowNode | undefined) => {
+  expect(one?.pendingJob).toBeUndefined();
+  expect(one?.submitting).toBeUndefined();
+};
+const scout = { kind: 'scout', params: { prompt: 'a fox', count: 1, preset: 'small', image_model: 'qwen', seed: 42, preview: true } };
+
+// Stores `nodes` and `edges` as a flow with a server-made id.
+async function seed(nodes: FlowNode[], edges: Flow['edges'] = []): Promise<void> {
+  const created = await store.create('Test');
+  flowId = created.id;
+  await store.update(flowId, () => makeFlow(nodes, edges, flowId));
+}
+
+beforeEach(async () => {
+  dataDir = await mkdtemp(path.join(tmpdir(), 'spark-flow-runner-'));
+  store = createFlowStore(dataDir);
+  studio = fakeStudio();
+  tokens = 0;
+  await seed([node('i', 'image', { prompt: 'a fox' })]);
+});
+
+describe('runner: a run', () => {
+  it('marks the node, titles the job with a token, then records pendingJob and the generation', async () => {
+    const seen: (FlowNode | undefined)[] = [];
+    const submit = studio.client.submit;
+    const runner = runnerOf({ studio: { ...studio.client, submit: async (...args) => (seen.push(await nodeOf()), submit(...args)) } });
+    expect(await runner.run(flowId, 'i')).toEqual({ status: 202, body: { job: 'job-1' } });
+    expect(seen[0]?.submitting).toMatchObject({ token: 'tok1', title: 'i · sf-tok1', request: scout });
+    expect(studio.titles()).toEqual(['i · sf-tok1']);
+    expect(await nodeOf()).toMatchObject({ pendingJob: { jobId: 'job-1', request: scout } });
+    expect((await nodeOf())?.submitting).toBeUndefined();
+    expect((await store.get(flowId))?.studioVersion).toBe('4.4.1');
+
+    done('job-1');
+    await vi.waitFor(async () => expect((await nodeOf())?.pendingJob).toBeUndefined());
+    expect((await nodeOf())?.generations).toEqual([
+      { id: 'job-1', createdAt: expect.any(String), status: 'ok', request: scout, assets: [{ type: 'image', path: 'scouts/job-1/scout_s42.png' }] },
+    ]);
+  });
+
+  it('resolves upstream outputs and honours a seed written as digits', async () => {
+    await seed(
+      [pictureNode('p'), node('t', 'text', { prompt: 'slow push in' }), node('v', 'video', { params: { seed: '17' } })],
+      [edge('p', 'v', 'first'), edge('t', 'v', 'prompt')],
+    );
+    expect(await runnerOf().run(flowId, 'v')).toMatchObject({ status: 202 });
+    expect(studio.sent[0]).toEqual({
+      kind: 'video',
+      params: { prompt: 'slow push in', preset: 'small', quality: 'fh8', seconds: 5, seed: 17, preview: true, image: 'scouts/p.png' },
+    });
+  });
+
+  it('refuses to run with an upstream that has nothing yet, without calling Studio', async () => {
+    await seed([node('p', 'image'), node('v', 'video', { prompt: 'x' })], [edge('p', 'v', 'first')]);
+    expect(await runnerOf().run(flowId, 'v')).toEqual({
+      status: 400,
+      body: { error: 'p has no generation yet', problems: [{ port: 'first', node: 'p', reason: 'p has no generation yet' }] },
+    });
+    expect(studio.sent).toEqual([]);
+  });
+
+  it('records a failed job, and a job Studio refused (as our 400), as errors', async () => {
+    const runner = runnerOf();
+    await runner.run(flowId, 'i');
+    studio.set('job-1', { status: 'failed', error: 'out of memory' });
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toHaveLength(1));
+    expect((await nodeOf())?.generations[0]).toMatchObject({ status: 'error', error: 'out of memory', assets: [] });
+
+    await store.update(flowId, (f) => ({ ...f, nodes: f.nodes.map((n) => ({ ...n, prompt: 'refuse me' })) }));
+    expect(await runner.run(flowId, 'i')).toEqual({ status: 400, body: { error: 'the queue is full' } });
+    expect((await nodeOf())?.generations[1]).toMatchObject({ status: 'error', error: 'the queue is full', request: { kind: 'scout' } });
+    expectIdle(await nodeOf());
+  });
+
+  it('submits once when one node is run twice at the same time, by one runner or two', async () => {
+    const runner = runnerOf();
+    const same = await Promise.all([runner.run(flowId, 'i'), runner.run(flowId, 'i')]);
+    expect(same.map((r) => r.status).toSorted()).toEqual([202, 409]);
+    done('job-1');
+    await vi.waitFor(async () => expect((await nodeOf())?.pendingJob).toBeUndefined());
+
+    let n = 0;
+    const two = await Promise.all([runnerOf({ token: () => `a${n++}` }).run(flowId, 'i'), runnerOf({ token: () => `b${n++}` }).run(flowId, 'i')]);
+    expect(two.map((r) => r.status).toSorted()).toEqual([202, 409]);
+    expect(studio.sent).toHaveLength(2);
+  });
+});
+
+describe('runner: cancel and re-attach', () => {
+  it('cancels the Studio job, with a tracker even if none was running', async () => {
+    expect(await runnerOf().cancel(flowId, 'i')).toMatchObject({ status: 409 });
+    await runnerOf({ studio: { ...studio.client, job: never } }).run(flowId, 'i');
+    // A fresh runner that never tracked the job.
+    expect(await runnerOf().cancel(flowId, 'i')).toEqual({ status: 202, body: { job: 'job-1' } });
+    await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('cancelled'));
+    expect((await nodeOf())?.pendingJob).toBeUndefined();
+  });
+
+  it('re-attaches to a pending job after a restart of our server', async () => {
+    await runnerOf({ studio: { ...studio.client, job: never } }).run(flowId, 'i');
+    done('job-1');
+    await createRunner({ store: createFlowStore(dataDir), studio: studio.client, pollMs: 1 }).reattach();
+    await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('ok'));
+    expect((await nodeOf())?.pendingJob).toBeUndefined();
+  });
+
+  it('does not follow a job twice when re-attaching while it is tracked', async () => {
+    let inFlight = 0;
+    let most = 0;
+    const counting: StudioClient = {
+      ...studio.client,
+      job: async (id) => {
+        most = Math.max(most, ++inFlight);
+        await sleep(2);
+        inFlight -= 1;
+        return studio.client.job(id);
+      },
+    };
+    const runner = runnerOf({ studio: counting });
+    await runner.run(flowId, 'i');
+    await runner.reattach();
+    await runner.reattach();
+    await sleep(20);
+    done('job-1');
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toHaveLength(1));
+    expect(most).toBe(1);
+  });
+
+  it('records an error when Studio no longer knows the job after its own restart', async () => {
+    await runnerOf({ studio: { ...studio.client, job: never } }).run(flowId, 'i');
+    studio.restart();
+    await runnerOf().reattach();
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toHaveLength(1));
+    expect((await nodeOf())?.generations[0]).toMatchObject({
+      id: 'job-1',
+      status: 'error',
+      error: expect.stringContaining('Studio no longer knows job job-1'),
+    });
+    expect((await nodeOf())?.pendingJob).toBeUndefined();
+  });
+
+  it('keeps polling while Studio is unreachable, logging once', async () => {
+    let down = true;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const flaky: StudioClient = { ...studio.client, job: (id) => (down ? Promise.reject(new TypeError('fetch failed')) : studio.client.job(id)) };
+    await runnerOf({ studio: flaky }).run(flowId, 'i');
+    await vi.waitFor(() => expect(log).toHaveBeenCalledOnce());
+    await sleep(10);
+    done('job-1');
+    down = false;
+    await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('ok'));
+    expect(log).toHaveBeenCalledOnce();
+  });
+});
+
+describe('runner: no orphaned jobs', () => {
+  it('cancels the job when writing pendingJob fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const failing: FlowStore = {
+      ...store,
+      update: (id, change) =>
+        store.update(id, (f) => {
+          const next = change(f);
+          if (next.nodes.some((n) => n.pendingJob)) throw new Error('disk full');
+          return next;
+        }),
+    };
+    expect(await runnerOf({ store: failing }).run(flowId, 'i')).toMatchObject({ status: 500 });
+    expect(studio.status('job-1')).toBe('cancelled');
+    expectIdle(await nodeOf());
+  });
+
+  it('cancels the job when the node is removed while it is submitted', async () => {
+    const submit = studio.client.submit;
+    const removing: StudioClient = {
+      ...studio.client,
+      submit: async (...args) => {
+        await store.update(flowId, (f) => ({ ...f, nodes: [] }));
+        return submit(...args);
+      },
+    };
+    expect(await runnerOf({ studio: removing }).run(flowId, 'i')).toMatchObject({ status: 404 });
+    expect(studio.status('job-1')).toBe('cancelled');
+  });
+
+  it("adopts a job Studio queued when the submit's answer was lost", async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const submit = studio.client.submit;
+    const lost: StudioClient = {
+      ...studio.client,
+      submit: async (...args) => {
+        await submit(...args);
+        throw new DOMException('timed out', 'TimeoutError');
+      },
+    };
+    expect(await runnerOf({ studio: lost }).run(flowId, 'i')).toMatchObject({ status: 502 });
+    await vi.waitFor(async () => expect((await nodeOf())?.pendingJob?.jobId).toBe('job-1'));
+    expect((await nodeOf())?.submitting).toBeUndefined();
+    done('job-1');
+    await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('ok'));
+  });
+
+  it('clears the marker and records nothing when the lost submit never reached Studio', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const lost: StudioClient = { ...studio.client, submit: () => Promise.reject(new TypeError('fetch failed')) };
+    expect(await runnerOf({ studio: lost }).run(flowId, 'i')).toMatchObject({ status: 502 });
+    await vi.waitFor(async () => expect((await nodeOf())?.submitting).toBeUndefined());
+    expectIdle(await nodeOf());
+    expect((await nodeOf())?.generations).toEqual([]);
+  });
+
+  it('settles a marker left by a server that died mid-submit, on re-attach', async () => {
+    const submit = studio.client.submit;
+    // Died after Studio queued the job.
+    void runnerOf({ studio: { ...studio.client, submit: async (...args) => (await submit(...args), never()) } }).run(flowId, 'i');
+    await vi.waitFor(() => expect(studio.sent).toHaveLength(1));
+    await runnerOf().reattach();
+    await vi.waitFor(async () => expect((await nodeOf())?.pendingJob?.jobId).toBe('job-1'));
+
+    // Died before the post reached Studio.
+    await seed([node('i', 'image', { prompt: 'a fox' })]);
+    void runnerOf({ studio: { ...studio.client, submit: never }, token: () => 'tok2' }).run(flowId, 'i');
+    await vi.waitFor(async () => expect((await nodeOf())?.submitting?.token).toBe('tok2'));
+    await runnerOf().reattach();
+    await vi.waitFor(async () => expect((await nodeOf())?.submitting).toBeUndefined());
+    expectIdle(await nodeOf());
+    expect((await nodeOf())?.generations).toEqual([]);
+    expect(studio.sent).toHaveLength(1);
+  });
+
+  it('cancels the jobs of nodes a save or a delete dropped, pending or still submitting', async () => {
+    const runner = runnerOf();
+    await runner.run(flowId, 'i');
+    const loaded = await store.get(flowId);
+    if (loaded === null) throw new Error('no flow');
+    const saved = await store.replace(flowId, { ...loaded, nodes: [] });
+    if (!saved.ok) throw new Error('save failed');
+    await runner.release(saved.dropped);
+    expect(studio.status('job-1')).toBe('cancelled');
+
+    // Dropped while still submitting: found by its title.
+    await seed([node('i', 'image', { prompt: 'a fox' })]);
+    const submit = studio.client.submit;
+    void runnerOf({ studio: { ...studio.client, submit: async (...args) => (await submit(...args), never()) }, token: () => 'tok3' }).run(flowId, 'i');
+    await vi.waitFor(() => expect(studio.sent).toHaveLength(2));
+    const removed = await store.remove(flowId);
+    expect(removed?.dropped.map((n) => n.submitting?.token)).toEqual(['tok3']);
+    await runner.release(removed?.dropped ?? []);
+    expect(studio.status('job-2')).toBe('cancelled');
+  });
+});
+
+describe('runner: ending', () => {
+  it('retries recording a result until the write succeeds', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let failures = 2;
+    const flaky: FlowStore = {
+      ...store,
+      update: (id, change) =>
+        store.update(id, (f) => {
+          const next = change(f);
+          if (next.nodes.some((n) => n.generations.length > 0) && failures-- > 0) throw new Error('disk busy');
+          return next;
+        }),
+    };
+    await runnerOf({ store: flaky }).run(flowId, 'i');
+    done('job-1');
+    await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('ok'));
+    expect(failures).toBe(-1);
+  });
+
+  it('gives up after the cap on a job stuck in an unknown status or a reply that never validates', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const runner = runnerOf({ maxPendingMs: 30 });
+    await runner.run(flowId, 'i');
+    studio.set('job-1', { status: 'paused' });
+    await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.error).toMatch(/^No result from Studio/));
+    expect(log.mock.calls.filter(([line]) => String(line).includes('status we do not know'))).toHaveLength(1);
+
+    const invalid: StudioClient = { ...studio.client, job: () => Promise.reject(new Error('reply failed validation')) };
+    await runnerOf({ studio: invalid, maxPendingMs: 30, token: () => 'tok2' }).run(flowId, 'i');
+    await vi.waitFor(async () => expect((await nodeOf())?.generations[1]?.error).toMatch(/^No result from Studio/));
+    expect((await nodeOf())?.pendingJob).toBeUndefined();
+  });
+});

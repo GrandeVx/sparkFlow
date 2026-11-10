@@ -23,3 +23,39 @@ export const studioJobSchema = z.looseObject({
   finished: z.number().nullable(),
 });
 export type StudioJob = z.infer<typeof studioJobSchema>;
+
+const modelSchema = z.looseObject({ id: z.string(), label: z.string(), note: z.string() });
+const sizeSchema = z.tuple([z.number().int(), z.number().int()]);
+const limitSchema = z.number().int().min(0);
+
+// What the Image and Video nodes read from `/api/state` (app/server.py `state()`).
+export const studioRenderStateSchema = studioStateSchema.extend({
+  // `start` is the size a picture is made at for that preset (SCOUT_SIZES).
+  presets: z.record(z.string(), z.looseObject({ label: z.string(), size: sizeSchema, start: sizeSchema })),
+  qualities: z.record(z.string(), z.string()),
+  // seconds -> frames
+  durations: z.record(z.string(), z.number().int()),
+  image_models: z.array(modelSchema),
+  last_frame: z.boolean(),
+  ref2va: z.boolean(),
+  ref_media: z.boolean(),
+  reference_limit: limitSchema,
+  reference_video_limit: limitSchema,
+  reference_audio_limit: limitSchema,
+  reference_total: limitSchema,
+});
+
+// `GET /api/edit/state` (app/picture_edit.py): the models an edit can use and how many pictures it takes in all.
+export const studioEditStateSchema = z.looseObject({
+  ready: z.boolean(),
+  why: z.string(),
+  models: z.array(modelSchema),
+  pictures: limitSchema,
+});
+
+export const capabilitiesSchema = z.object({ state: studioRenderStateSchema, edit: studioEditStateSchema });
+export type Capabilities = z.infer<typeof capabilitiesSchema>;
+
+// The body of `POST /api/jobs`, as we send it and record it.
+export const studioRequestSchema = z.object({ kind: z.string().min(1), params: z.record(z.string(), z.json()) });
+export type StudioRequest = z.infer<typeof studioRequestSchema>;

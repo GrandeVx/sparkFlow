@@ -11,6 +11,8 @@ const configSchema = z.object({
   HOST: z.string().min(1).default('127.0.0.1'),
   // Comma-separated host names (no port) that may appear in the Host header.
   ALLOWED_HOSTS: z.string().optional(),
+  // Flow files live in `<DATA_DIR>/flows`.
+  DATA_DIR: z.string().min(1).default('./data'),
 });
 
 export type Config = {
@@ -18,6 +20,7 @@ export type Config = {
   port: number;
   host: string;
   allowedHosts: readonly string[];
+  dataDir: string;
 };
 
 function parseHosts(list: string): string[] {
@@ -32,12 +35,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!parsed.success) {
     throw new Error(`Invalid environment: ${z.prettifyError(parsed.error)}`);
   }
-  const { STUDIO_URL, PORT, HOST, ALLOWED_HOSTS } = parsed.data;
+  const { STUDIO_URL, PORT, HOST, ALLOWED_HOSTS, DATA_DIR } = parsed.data;
   const defaults = ['127.0.0.1', 'localhost', ...(wildcardHosts.has(HOST) ? [] : [HOST])];
   return {
     studioUrl: STUDIO_URL.replace(/\/+$/, ''),
     port: PORT,
     host: HOST,
     allowedHosts: [...new Set(parseHosts(ALLOWED_HOSTS ?? defaults.join(',')))],
+    dataDir: DATA_DIR,
   };
 }

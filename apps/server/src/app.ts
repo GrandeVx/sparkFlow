@@ -1,19 +1,25 @@
 import { Hono } from 'hono';
 import { studioRoutes } from './allowlist';
+import { flowRoutes } from './flows/routes';
+import type { FlowStore } from './flows/store';
 import { requestGuard } from './guard';
 import { health } from './health';
 import { studioProxy } from './proxy';
+import type { Runner } from './runner/runner';
 
 type AppOptions = {
   studioUrl: string;
   allowedHosts: readonly string[];
   fetch?: typeof fetch;
+  // Flow storage and the runner; left out by tests of the proxy alone.
+  flows?: { store: FlowStore; runner: Runner };
 };
 
-export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch }: AppOptions): Hono {
+export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows }: AppOptions): Hono {
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
+  if (flows) app.route('/flows', flowRoutes(flows.store, flows.runner));
 
   const forward = studioProxy(studioUrl, fetchFn);
   for (const route of studioRoutes) {

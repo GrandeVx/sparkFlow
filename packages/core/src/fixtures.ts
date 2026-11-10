@@ -1,0 +1,64 @@
+// Test data shared by core and server tests. Not exported from the package index.
+import type { Edge, Flow, FlowNode, Generation } from './flow';
+import { capabilitiesSchema, type Capabilities } from './studio';
+
+// Trimmed from the live Studio 4.4.1 `/api/state` and `/api/edit/state`.
+export const caps: Capabilities = capabilitiesSchema.parse({
+  state: {
+    version: '4.4.1',
+    platform: 'spark',
+    platform_label: 'DGX SPARK',
+    presets: {
+      small: { label: 'Small 864x480 (native)', size: [864, 480], start: [864, 480] },
+      native: { label: 'Native 1344x768 (no 2x decoder)', size: [1344, 768], start: [1344, 768] },
+      p720: { label: '720p 1280x720 (native)', size: [1280, 720], start: [1280, 736] },
+    },
+    qualities: { fh8: 'FastH3: 8 passes', fh4: 'FastH3: 4 passes', h3: 'MiniMax H3: 20 passes' },
+    durations: { '5': 124, '8': 192, '10': 243, '15': 362 },
+    image_models: [{ id: 'qwen', label: 'Qwen 2.1 Turbo', note: '8 steps' }],
+    last_frame: true,
+    ref2va: true,
+    ref_media: true,
+    reference_limit: 9,
+    reference_video_limit: 3,
+    reference_audio_limit: 3,
+    reference_total: 12,
+  },
+  edit: {
+    ready: true,
+    why: '',
+    models: [{ id: 'qwen', label: 'Qwen 2.1 Turbo', note: '8 steps' }],
+    pictures: 10,
+  },
+});
+
+export function okGeneration(id: string, assets: Generation['assets']): Generation {
+  return { id, createdAt: '2026-11-10T10:00:00.000Z', status: 'ok', request: { kind: 'scout', params: {} }, assets, };
+}
+
+export function node(id: string, type: FlowNode['type'], extra: Partial<FlowNode> = {}): FlowNode {
+  return { id, type, name: id, position: { x: 0, y: 0 }, prompt: '', params: {}, generations: [], ...extra };
+}
+
+// An Image node with one picture `<id>.png`.
+export function pictureNode(id: string): FlowNode {
+  return node(id, 'image', { generations: [okGeneration(`g-${id}`, [{ type: 'image', path: `scouts/${id}.png` }])] });
+}
+
+export function edge(from: string, to: string, port: string): Edge {
+  return { id: `${from}-${to}-${port}`, from: { node: from }, to: { node: to, port } };
+}
+
+export function flow(nodes: FlowNode[], edges: Edge[] = [], id = 'f1'): Flow {
+  return {
+    schema: 1,
+    id,
+    name: 'Test',
+    updatedAt: '2026-11-10T10:00:00.000Z',
+    rev: 0,
+    studioVersion: null,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes,
+    edges,
+  };
+}
