@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { deleteSelection } from './deletion';
+import { openNodeMenu } from './nodeActions';
 import { useCanvas } from './store';
 
 const controls = 'button, a, input, textarea, select, [contenteditable="true"], [role="menu"], [role="menuitem"], [role="dialog"], [role="alertdialog"], [role="listbox"]';
@@ -8,10 +9,22 @@ const controls = 'button, a, input, textarea, select, [contenteditable="true"], 
 // (a button, a field, a menu, the model picker or a dialog), whose keys stay its own.
 export function onCanvas(target: EventTarget | null): boolean {
   if (target === document.body) return true;
-  return target instanceof HTMLElement && target.closest('.react-flow') !== null && target.closest(controls) === null;
+  return target instanceof Element && target.closest('.react-flow') !== null && target.closest(controls) === null;
 }
 
-// Delete, duplicate, undo and redo for the graph; V and H for the tools.
+// The menu of the one selected node, beside it: what right-click opens, from the keyboard.
+function openSelectedMenu(): boolean {
+  const selected = useCanvas.getState().nodes.filter((node) => node.selected);
+  const [only] = selected;
+  if (selected.length !== 1 || only === undefined) return false;
+  const box = document.querySelector(`.react-flow__node[data-id="${CSS.escape(only.id)}"]`)?.getBoundingClientRect();
+  if (box === undefined) return false;
+  openNodeMenu(only.id, box.left + 24, box.top + 32);
+  return true;
+}
+
+// Delete, duplicate, undo and redo for the graph; V and H for the tools; the context menu key or Shift+F10 for the
+// selected node's menu.
 export function useShortcuts() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -19,7 +32,9 @@ export function useShortcuts() {
       const canvas = useCanvas.getState();
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
-      if (key === 'delete' || key === 'backspace') deleteSelection();
+      if (key === 'contextmenu' || (event.shiftKey && key === 'f10')) {
+        if (!openSelectedMenu()) return;
+      } else if (key === 'delete' || key === 'backspace') deleteSelection();
       else if (mod && key === 'd') canvas.duplicateSelection();
       else if (mod && key === 'z') (event.shiftKey ? canvas.redo : canvas.undo)();
       else if (!mod && key === 'v') canvas.setTool('select');

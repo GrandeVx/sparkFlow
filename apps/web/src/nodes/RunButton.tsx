@@ -1,26 +1,33 @@
 import { ChevronDown, Play, SkipForward, Square } from 'lucide-react';
+import { cancelNode, runFrom, runNode } from '../run/runs';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../ui/Menu';
+import type { NodeRun } from './useNodeRun';
 
 const half = 'h-full focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none disabled:opacity-50';
 
-// Run and its dropdown; Cancel in its place while the node runs. `busy`: a request is in flight.
-export function RunButton({ running, busy, onRun, onCancel }: { running: boolean; busy: boolean; onRun: () => void; onCancel: () => void }) {
+// Run and its dropdown (Run, Run from here); Cancel in its place while the node runs, which on a step of a "Run from
+// here" cancels the whole chain. While a chain will run the node, it cannot run alone.
+export function RunButton({ id, run }: { id: string; run: NodeRun }) {
+  const { running, chained } = run;
+  const busy = run.starting || chained;
+  const onRun = () => void runNode(id);
+  const onCancel = () => void cancelNode(id);
   if (running) {
     return (
       <button
         type="button"
-        disabled={busy}
+        disabled={run.starting}
         onClick={onCancel}
         className="nodrag flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-[13px] font-medium text-fg hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none disabled:opacity-50"
       >
         <Square className="size-3 fill-current" strokeWidth={0} />
-        Cancel
+        {chained ? 'Cancel all' : 'Cancel'}
       </button>
     );
   }
   return (
     <div className="nodrag flex h-7 shrink-0 items-center rounded-md bg-light text-[13px] font-medium text-on-light">
-      <button type="button" disabled={busy} onClick={onRun} className={`${half} rounded-l-md pr-2 pl-2.5`}>
+      <button type="button" disabled={busy} onClick={onRun} title={chained ? 'Waiting for its turn in "Run from here"' : undefined} className={`${half} rounded-l-md pr-2 pl-2.5`}>
         Run
       </button>
       <span className="h-3.5 w-px bg-on-light/20" />
@@ -34,9 +41,9 @@ export function RunButton({ running, busy, onRun, onCancel }: { running: boolean
           <MenuItem icon={<Play />} disabled={busy} onSelect={onRun}>
             Run
           </MenuItem>
-          <MenuItem icon={<SkipForward />} disabled>
+          <MenuItem icon={<SkipForward />} disabled={busy} onSelect={() => void runFrom(id)}>
             Run from here
-            <span className="ml-auto pl-4 text-xs font-normal">Coming soon</span>
+            <span className="ml-auto pl-4 text-xs font-normal text-fg-subtle">and downstream</span>
           </MenuItem>
         </MenuContent>
       </Menu>

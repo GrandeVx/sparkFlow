@@ -32,7 +32,7 @@ export function UploadNode({ id, type, data, selected }: NodeProps<CanvasNode>) 
   );
 
   return (
-    <NodeFrame type={type} name={data.name} selected={selected} bar={bar}>
+    <NodeFrame id={id} type={type} name={data.name} selected={selected} bar={bar}>
       <div className="relative">
         <div className={mediaClip(!upload?.error)}>
           <input

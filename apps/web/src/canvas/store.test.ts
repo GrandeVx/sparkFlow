@@ -68,3 +68,32 @@ describe('canvas store', () => {
     expect(nodeOf('i')?.data.pendingJob).toEqual(pending);
   });
 });
+
+describe('a "Run from here" read from the server', () => {
+  const chain = (status: 'running' | 'done') => ({
+    id: 'c1',
+    from: 't',
+    status,
+    startedAt: '2026-11-10T10:00:00.000Z',
+    steps: [{ node: 'i', state: status === 'running' ? ('running' as const) : ('done' as const) }],
+  });
+  const cleared = (status: 'running' | 'done') => ({
+    ...stored,
+    chain: chain(status),
+    nodes: stored.nodes.map((one) => (one.id === 'i' ? { ...one, selected: undefined } : one)),
+  });
+
+  it("takes the chain and its nodes' output choice while it runs, or when it ended unseen; not after", () => {
+    canvas().synced(cleared('running'), nextRequest());
+    expect(canvas().meta?.chain?.status).toBe('running');
+    expect(nodeOf('i')?.data.selected).toBeUndefined();
+
+    canvas().load(stored);
+    canvas().synced(cleared('done'), nextRequest());
+    expect(nodeOf('i')?.data.selected).toBeUndefined();
+
+    canvas().updateNode('i', { selected: 'g1' });
+    canvas().synced(cleared('done'), nextRequest());
+    expect(nodeOf('i')?.data.selected).toBe('g1');
+  });
+});

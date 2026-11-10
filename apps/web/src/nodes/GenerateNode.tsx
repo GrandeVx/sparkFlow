@@ -1,24 +1,25 @@
 import { modelCatalogue, modelParam, nodeOptions, outputType, paramValue, type FlowNode, type MediaAsset } from '@spark-flow/core';
 import type { NodeProps } from '@xyflow/react';
-import { X } from 'lucide-react';
-import { useCapabilities, useDiscover, useJob } from '../api/studio';
+import { Volume2, VolumeX } from 'lucide-react';
+import { useCapabilities, useDiscover } from '../api/studio';
 import { nodeCatalog } from '../canvas/catalog';
 import { useCanvas } from '../canvas/store';
 import type { CanvasNode } from '../flow/convert';
+import { PromptEditor } from '../mentions/PromptEditor';
 import { shownGeneration } from '../run/history';
-import { cancelNode, dismissError, runNode, useRuns } from '../run/runs';
-import { runView } from '../run/runView';
-import { useLive } from '../status/live';
+import { useRuns } from '../run/runs';
+import { Tooltip } from '../ui/Tooltip';
 import { History } from './History';
 import { InputThumbs } from './InputThumbs';
 import { mediaInputs, textInputs } from './layout';
 import { Media, MediaEmpty, RunFailed } from './Media';
 import { mediaClip, NodeFrame } from './NodeFrame';
-import { ParamsBar } from './ParamsBar';
+import { icon, ParamsBar } from './ParamsBar';
 import { MediaInputs, OutputPort, TextInputs } from './PortHandle';
-import { Prompt } from './Prompt';
 import { RunButton } from './RunButton';
+import { RunError } from './RunError';
 import { RunProgress } from './RunProgress';
+import { useNodeRun } from './useNodeRun';
 
 // Image and Video: media on top, prompt and Run below, params under the card when selected.
 export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
@@ -26,11 +27,11 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const discover = useDiscover();
   // An Image node with pictures connected runs as an edit, which offers other params.
   const editing = useCanvas((state) => type === 'image' && state.edges.some((e) => e.target === id && e.targetHandle === 'images'));
-  const starting = useRuns((state) => state.starting[id] ?? false);
-  const refused = useRuns((state) => state.errors[id]);
+  // A Video node with reference videos can also take their sound.
+  const refVideos = useCanvas((state) => type === 'video' && state.edges.some((e) => e.target === id && e.targetHandle === 'refVideos'));
   const viewing = useRuns((state) => state.viewing[id]);
-  const jobs = useLive((state) => state.jobs);
-  const job = useJob(data.pendingJob?.jobId);
+  const run = useNodeRun(id, data);
+  const updateNode = useCanvas((state) => state.updateNode);
 
   const specs = caps ? nodeOptions(type, caps, editing).params : {};
   const catalogue = caps ? modelCatalogue(type, caps, discover, editing) : null;
@@ -40,53 +41,55 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const model = modelSpec?.options.find((option) => option.value === modelValue)?.label;
 
   const node: FlowNode = { ...data, id, type, position: { x: 0, y: 0 } };
-  const view = runView(data, starting, job, jobs);
-  const running = view.state !== 'idle';
   const shown = shownGeneration(node, viewing);
   const media = shown?.assets.find((asset): asset is MediaAsset => asset.type !== 'text');
-  const { icon, label } = nodeCatalog[type];
+  const { icon: Icon, label } = nodeCatalog[type];
   const noun = label.toLowerCase();
-  // A refusal Studio also recorded as a failed run is shown once, in the media.
-  const error = refused !== undefined && refused !== data.generations.at(-1)?.error ? refused : undefined;
+  const sound = data.params['reference_video_sound'] === true;
 
   const still = media ? (
     <Media asset={media} />
   ) : shown && shown.status !== 'ok' ? (
     <RunFailed cancelled={shown.status === 'cancelled'} error={shown.error} />
   ) : (
-    <MediaEmpty icon={icon} text={`Your ${noun} will appear here`} />
+    <MediaEmpty icon={Icon} text={`Your ${noun} will appear here`} />
+  );
+
+  const bar = (
+    <ParamsBar id={id} params={data.params} specs={specs} catalogue={catalogue} asset={run.running ? undefined : media}>
+      {refVideos && (
+        <Tooltip label={sound ? 'Reference videos give their sound too' : "Reference videos' sound is left out"}>
+          <button
+            type="button"
+            aria-label="Use the reference videos' sound"
+            aria-pressed={sound}
+            onClick={() => updateNode(id, { params: { ...data.params, reference_video_sound: !sound } })}
+            className={icon}
+          >
+            {sound ? <Volume2 className="size-4" strokeWidth={1.75} /> : <VolumeX className="size-4" strokeWidth={1.75} />}
+          </button>
+        </Tooltip>
+      )}
+    </ParamsBar>
   );
 
   return (
-    <NodeFrame
-      type={type}
-      name={data.name}
-      selected={selected}
-      model={model}
-      bar={<ParamsBar id={id} params={data.params} specs={specs} catalogue={catalogue} asset={running ? undefined : media} />}
-    >
+    <NodeFrame id={id} type={type} name={data.name} selected={selected} model={model} bar={bar}>
       <div className="relative">
         <div className={`relative ${mediaClip()}`}>
-          {running ? <RunProgress view={view} behind={still} /> : still}
+          {run.running && run.view.state !== 'idle' ? <RunProgress view={run.view} behind={still} /> : still}
           <InputThumbs nodeId={id} />
-          {!running && shown && data.generations.length > 1 && <History nodeId={id} generations={data.generations} shown={shown} />}
+          {!run.running && shown && data.generations.length > 1 && <History nodeId={id} generations={data.generations} shown={shown} />}
         </div>
         <MediaInputs nodeId={id} ports={mediaInputs(type)} />
         <OutputPort nodeId={id} type={outputType(node)} />
       </div>
       <div className="relative flex items-end gap-3 p-3.5 pl-4">
-        <Prompt id={id} value={data.prompt} placeholder={`Describe the ${noun} you want`} />
-        <RunButton running={running} busy={starting} onRun={() => void runNode(id)} onCancel={() => void cancelNode(id)} />
+        <PromptEditor id={id} value={data.prompt} placeholder={`Describe the ${noun} you want`} />
+        <RunButton id={id} run={run} />
         <TextInputs nodeId={id} ports={textInputs(type)} />
       </div>
-      {error && (
-        <div role="alert" className="flex items-start gap-2 border-t border-line px-4 py-2.5 text-[13px] text-danger">
-          <span className="flex-1 select-text">{error}</span>
-          <button type="button" aria-label="Dismiss" onClick={() => dismissError(id)} className="nodrag mt-0.5 text-fg-subtle hover:text-fg">
-            <X className="size-3.5" />
-          </button>
-        </div>
-      )}
+      <RunError id={id} error={run.error} />
     </NodeFrame>
   );
 }

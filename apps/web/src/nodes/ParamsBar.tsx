@@ -1,15 +1,16 @@
 import { paramValue, type Catalogue, type MediaAsset, type ParamSpec } from '@spark-flow/core';
-import { Download, Trash2 } from 'lucide-react';
+import { Download, Ellipsis, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { fileUrl } from '../api/studio';
 import { deleteNodes } from '../canvas/deletion';
+import { openNodeMenu } from '../canvas/nodeActions';
 import { useCanvas } from '../canvas/store';
 import type { NodeData } from '../flow/convert';
 import { Tooltip } from '../ui/Tooltip';
 import { ModelPicker } from './ModelPicker';
 import { ParamMenu, type Value } from './ParamMenu';
 
-const icon =
+export const icon =
   'flex size-8 items-center justify-center rounded-lg text-fg-muted hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none';
 
 // What each param is called in words.
@@ -19,6 +20,8 @@ const paramLabels: Record<string, string> = {
   preset: 'Resolution',
   seconds: 'Duration',
   size: 'Size',
+  engine: 'Engine',
+  provider: 'Model',
 };
 const labelOf = (key: string) => paramLabels[key] ?? key;
 
@@ -60,6 +63,20 @@ export function ParamsBar({ id, params, specs, catalogue, asset, children }: Pro
       <Tooltip label="Delete node">
         <button type="button" aria-label="Delete node" onClick={() => deleteNodes([id])} className={icon}>
           <Trash2 className="size-4" strokeWidth={1.75} />
+        </button>
+      </Tooltip>
+      <Tooltip label="More">
+        <button
+          type="button"
+          aria-label="More actions"
+          aria-haspopup="menu"
+          onClick={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            openNodeMenu(id, box.left, box.bottom);
+          }}
+          className={icon}
+        >
+          <Ellipsis className="size-4" strokeWidth={1.75} />
         </button>
       </Tooltip>
     </div>

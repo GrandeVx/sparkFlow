@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import type { CanvasNode } from '../flow/convert';
+import { deleteTake } from '../run/runs';
 import { useCanvas } from './store';
 
-export type PendingDeletion = { ids: string[]; title: string; detail: string };
+// Nodes `ids`, or with `generation`, one generation of a node.
+export type PendingDeletion = { ids: string[]; title: string; detail: string; generation?: { node: string; id: string } };
 
 // A deletion waiting for the user to confirm it.
 export const useDeletion = create<{ pending: PendingDeletion | null }>()(() => ({ pending: null }));
@@ -46,9 +48,25 @@ export function deleteSelection(): void {
   else useDeletion.setState({ pending });
 }
 
+// Asks before deleting one of a node's generations: the server forgets it for good.
+export function deleteGenerationOf(nodeId: string, generationId: string): void {
+  const node = useCanvas.getState().nodes.find((one) => one.id === nodeId);
+  if (node === undefined) return;
+  const number = node.data.generations.findIndex((one) => one.id === generationId) + 1;
+  useDeletion.setState({
+    pending: {
+      ids: [],
+      generation: { node: node.id, id: generationId },
+      title: `Delete generation ${number} of ${node.data.name}?`,
+      detail: 'It leaves the node’s history and cannot be brought back. Its file stays in Studio.',
+    },
+  });
+}
+
 export function confirmDeletion(): void {
   const { pending } = useDeletion.getState();
-  if (pending) useCanvas.getState().removeNodes(pending.ids, true);
+  if (pending?.generation) void deleteTake(pending.generation.node, pending.generation.id);
+  else if (pending) useCanvas.getState().removeNodes(pending.ids, true);
   useDeletion.setState({ pending: null });
 }
 

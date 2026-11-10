@@ -101,3 +101,38 @@
 .react-flow__attribution a {
   color: var(--color-fg-subtle);
 }
+
+/* A prompt field's placeholder, and its mention chips (mentions/editor.ts). */
+.prompt-editor[data-empty]::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  color: var(--color-fg-subtle);
+  pointer-events: none;
+}
+
+.mention {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 5px;
+  border-radius: 5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--chip) 45%, white);
+  background: color-mix(in srgb, var(--chip) 28%, transparent);
+  --chip: var(--color-port-text);
+  user-select: all;
+}
+.mention[data-type='image'] {
+  --chip: var(--color-port-image);
+}
+.mention[data-type='video'] {
+  --chip: var(--color-port-video);
+}
+.mention[data-type='audio'] {
+  --chip: var(--color-port-audio);
+}
+.mention[data-broken] {
+  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+  text-decoration: line-through;
+}

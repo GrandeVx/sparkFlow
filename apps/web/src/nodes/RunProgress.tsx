@@ -4,7 +4,7 @@ import type { RunView } from '../run/runView';
 
 const ordinal = (n: number) => (n === 1 ? '1 job' : `${n} jobs`);
 
-function caption(view: Exclude<RunView, { state: 'idle' }>): { text: string; fraction: number | null } {
+export function caption(view: Exclude<RunView, { state: 'idle' }>): { text: string; fraction: number | null } {
   switch (view.state) {
     case 'starting':
       return { text: 'Sending to Studio…', fraction: null };
@@ -43,6 +43,26 @@ export function RunProgress({ view, behind }: { view: Exclude<RunView, { state: 
             style={fraction === null ? undefined : { width: `${fraction * 100}%` }}
           />
         </div>
+      </div>
+    </div>
+  );
+}
+
+// A running node's state in one line, for nodes without a media area to draw it over.
+export function RunLine({ view, text: own }: { view: Exclude<RunView, { state: 'idle' }>; text?: string }) {
+  const { text, fraction } = caption(view);
+  return (
+    <div role="status" className="flex h-14 flex-col justify-center gap-2 px-3.5">
+      <div className="flex items-center gap-2 text-[13px] font-medium text-fg">
+        <LoaderCircle className="size-3.5 animate-spin" strokeWidth={2} />
+        <span className="tabular-nums">{own ?? text}</span>
+        {fraction !== null && <span className="ml-auto text-fg-muted tabular-nums">{Math.round(fraction * 100)}%</span>}
+      </div>
+      <div className="h-1 overflow-hidden rounded-full bg-white/15">
+        <div
+          className={`h-full rounded-full bg-fg transition-[width] duration-500 ${fraction === null ? 'w-1/4 animate-pulse' : ''}`}
+          style={fraction === null ? undefined : { width: `${fraction * 100}%` }}
+        />
       </div>
     </div>
   );

@@ -16,10 +16,13 @@ import type { CanvasEdge, CanvasNode } from '../flow/convert';
 import { nodeComponents } from '../nodes';
 import { isUploadable, startUpload } from '../upload/startUpload';
 import { AddNodeMenu, type DroppedEdge } from './AddNodeMenu';
+import { ChainBar } from './ChainBar';
 import { ConfirmDelete } from './ConfirmDelete';
 import { handleType, nodeCatalog, type MenuChoice } from './catalog';
 import { checkConnection, type Candidate } from './connect';
 import { ConnectionLine, edgeComponents } from './edges';
+import { NodeMenu } from './NodeMenu';
+import { openNodeMenu } from './nodeActions';
 import { useShortcuts } from './shortcuts';
 import { useCanvas } from './store';
 import { Toolbar } from './Toolbar';
@@ -109,6 +112,10 @@ export function Canvas() {
         onNodesChange={useCanvas.getState().onNodesChange}
         onEdgesChange={useCanvas.getState().onEdgesChange}
         onNodeDragStart={() => canvas().checkpoint()}
+        onNodeContextMenu={(event, node) => {
+          event.preventDefault();
+          openNodeMenu(node.id, event.clientX, event.clientY);
+        }}
         onConnect={(connection: Connection) => connect(connection)}
         onConnectEnd={onConnectEnd}
         isValidConnection={(connection) => checkConnection(connection, caps).ok}
@@ -131,9 +138,11 @@ export function Canvas() {
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="var(--color-dot)" />
       </ReactFlow>
       <TitlePill />
+      <ChainBar />
       <ViewPill />
       <Toolbar onAdd={addAtCentre} />
       {dropped && <AddNodeMenu drop={dropped} onPick={pick} onClose={() => setDropped(null)} />}
+      <NodeMenu />
       <ConfirmDelete />
     </div>
   );

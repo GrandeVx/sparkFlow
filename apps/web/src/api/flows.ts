@@ -53,10 +53,20 @@ export async function saveFlow(flow: Flow, keepalive = false): Promise<SaveResul
   return { kind: 'saved', flow: flowSchema.parse(await json(res, 'Saving the flow')) };
 }
 
-// Starts or cancels a node's run. Resolves with the server's reason when it refuses, in plain words.
-export async function nodeAction(flowId: string, nodeId: string, action: 'run' | 'cancel'): Promise<string | null> {
+const refusal = async (res: Response) =>
+  errorSchema.safeParse(await res.json().catch(() => null)).data?.error ?? `The server answered ${res.status}`;
+
+// Starts or cancels a node's run, or starts a "Run from here" at it. Resolves with the server's reason when it
+// refuses, in plain words.
+export type NodeAction = 'run' | 'run-from' | 'cancel';
+export async function nodeAction(flowId: string, nodeId: string, action: NodeAction): Promise<string | null> {
   const res = await post(`${BASE}/${flowId}/nodes/${nodeId}/${action}`, {});
-  if (res.ok) return null;
-  const body = errorSchema.safeParse(await res.json().catch(() => null));
-  return body.data?.error ?? `The server answered ${res.status}`;
+  return res.ok ? null : refusal(res);
+}
+
+// Deletes one of a node's generations; resolves with the stored flow. The files stay in Studio.
+export async function deleteGeneration(flowId: string, nodeId: string, generationId: string): Promise<Flow> {
+  const res = await fetch(`${BASE}/${flowId}/nodes/${nodeId}/generations/${generationId}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(await refusal(res));
+  return flowSchema.parse(await res.json());
 }

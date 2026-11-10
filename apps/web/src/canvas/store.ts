@@ -49,6 +49,8 @@ type CanvasState = {
   // Removes the selected nodes and edges, as one undo step.
   removeSelection(): void;
   duplicateSelection(): void;
+  // Copies of the nodes `ids`, selected, beside them.
+  duplicateNodes(ids: readonly string[]): void;
   undo(): void;
   redo(): void;
   setUpload(id: string, upload: Upload | null): void;
@@ -57,7 +59,7 @@ type CanvasState = {
 const HISTORY = 100;
 const graph = (state: CanvasState): Snapshot => ({ nodes: state.nodes, edges: state.edges });
 
-type RunnerFields = Pick<NodeData, 'generations' | 'pendingJob' | 'submitting'>;
+type RunnerFields = Pick<NodeData, 'generations' | 'pendingJob' | 'submitting' | 'selected'>;
 
 // Whether two copies of a node's runner fields say the same: generations are only ever added, never changed.
 const sameRuns = (a: RunnerFields, b: RunnerFields) =>
@@ -66,16 +68,27 @@ const sameRuns = (a: RunnerFields, b: RunnerFields) =>
   a.generations.length === b.generations.length &&
   a.generations.every((one, index) => one.id === b.generations[index]?.id && one.status === b.generations[index]?.status);
 
-// `nodes` with the runner's fields of `from`, for the nodes it has: the server owns them. Nodes whose runs did not
+// `nodes` with the runner's fields of `from`, for the nodes it has: the server owns them. For the nodes of
+// `chained`, `selected` too: a "Run from here" clears it so each step gives its new take. Nodes whose runs did not
 // change stay the same objects, so a read while something runs does not re-render every node.
-function withRunnerFields(nodes: CanvasNode[], from: ReadonlyMap<string, RunnerFields>): CanvasNode[] {
+function withRunnerFields(nodes: CanvasNode[], from: ReadonlyMap<string, RunnerFields>, chained: ReadonlySet<string> = new Set()): CanvasNode[] {
   const next = nodes.map((node) => {
     const runner = from.get(node.id);
-    return runner && !sameRuns(node.data, runner)
-      ? { ...node, data: { ...node.data, generations: runner.generations, pendingJob: runner.pendingJob, submitting: runner.submitting } }
-      : node;
+    if (runner === undefined) return node;
+    const select = chained.has(node.id) && node.data.selected !== runner.selected;
+    if (sameRuns(node.data, runner) && !select) return node;
+    const { generations, pendingJob, submitting } = runner;
+    return { ...node, data: { ...node.data, generations, pendingJob, submitting, ...(select ? { selected: runner.selected } : {}) } };
   });
   return next.every((node, index) => node === nodes[index]) ? nodes : next;
+}
+
+// The nodes whose `selected` the server's copy decides: those of a chain that runs, or that changed since the one
+// shown (it may have started and ended between two reads).
+function chainedNodes(flow: Flow, shown: FlowMeta['chain']): Set<string> {
+  const { chain } = flow;
+  const news = chain !== undefined && (chain.status === 'running' || chain.id !== shown?.id || chain.status !== shown.status);
+  return new Set(news ? chain.steps.map((step) => step.node) : []);
 }
 const byId = (nodes: Flow['nodes']) => new Map(nodes.map((node) => [node.id, node]));
 const dataById = (nodes: readonly CanvasNode[]) => new Map(nodes.map((node) => [node.id, node.data]));
@@ -146,8 +159,14 @@ export const useCanvas = create<CanvasState>()((set, get) => {
         return {
           savedKey: key,
           // Only saves change rev, and they run one at a time: this one's rev is always the newest.
-          meta: state.meta && { ...state.meta, rev: flow.rev, updatedAt: flow.updatedAt, studioVersion: flow.studioVersion },
-          ...(newer ? { nodes: withRunnerFields(state.nodes, byId(flow.nodes)), runnerSeq: seq } : {}),
+          meta: state.meta && {
+            ...state.meta,
+            rev: flow.rev,
+            updatedAt: flow.updatedAt,
+            studioVersion: flow.studioVersion,
+            ...(newer ? { chain: flow.chain } : {}),
+          },
+          ...(newer ? { nodes: withRunnerFields(state.nodes, byId(flow.nodes), chainedNodes(flow, state.meta?.chain)), runnerSeq: seq } : {}),
         };
       });
     },
@@ -156,8 +175,8 @@ export const useCanvas = create<CanvasState>()((set, get) => {
       set((state) =>
         state.meta?.id === flow.id && seq > state.runnerSeq
           ? {
-              meta: { ...state.meta, studioVersion: flow.studioVersion },
-              nodes: withRunnerFields(state.nodes, byId(flow.nodes)),
+              meta: { ...state.meta, studioVersion: flow.studioVersion, chain: flow.chain },
+              nodes: withRunnerFields(state.nodes, byId(flow.nodes), chainedNodes(flow, state.meta.chain)),
               runnerSeq: seq,
             }
           : {},
@@ -224,8 +243,10 @@ export const useCanvas = create<CanvasState>()((set, get) => {
       edit((state) => ({ nodes: state.nodes.filter((node) => !gone.has(node.id)), edges: state.edges.filter(keepEdge) }));
     },
 
-    duplicateSelection() {
-      const picked = get().nodes.filter((node) => node.selected);
+    duplicateSelection: () => get().duplicateNodes(get().nodes.flatMap((node) => (node.selected ? [node.id] : []))),
+
+    duplicateNodes(ids) {
+      const picked = get().nodes.filter((node) => ids.includes(node.id));
       if (picked.length === 0) return;
       // A copy starts with no runs: generations belong to the server.
       const copies: CanvasNode[] = picked.map((node) => ({

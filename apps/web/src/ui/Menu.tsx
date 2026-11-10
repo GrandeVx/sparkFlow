@@ -35,6 +35,10 @@ export function MenuItem({ icon, children, ...props }: ComponentProps<typeof Rad
   );
 }
 
+export function MenuSeparator() {
+  return <RadixMenu.Separator className="mx-1 my-1 h-px bg-line" />;
+}
+
 export const MenuRadioGroup = RadixMenu.RadioGroup;
 
 // A choice among several, ticked when chosen, with an optional note under its label.

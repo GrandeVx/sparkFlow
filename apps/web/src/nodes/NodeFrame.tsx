@@ -2,8 +2,11 @@ import type { NodeType } from '@spark-flow/core';
 import type { ReactNode } from 'react';
 import { nodeCatalog } from '../canvas/catalog';
 import { LABEL_ROW } from './layout';
+import { NodeName } from './NodeName';
+import { ChainBadge, StaleMarker } from './NodeMarks';
 
 type Props = {
+  id: string;
   type: NodeType;
   name: string;
   selected: boolean;
@@ -14,16 +17,20 @@ type Props = {
 
 // The label row above the card, the card, and the params bar under it when selected. The card's sections place
 // their own handles, beside the media or the prompt they feed, so the card does not clip its children.
-export function NodeFrame({ type, name, selected, model, bar, children }: Props) {
+export function NodeFrame({ id, type, name, selected, model, bar, children }: Props) {
   const { icon: Icon, width } = nodeCatalog[type];
   return (
     <div className="relative" style={{ width }}>
       <div className="flex items-center justify-between gap-3 px-1 text-xs text-fg-subtle" style={{ height: LABEL_ROW }}>
         <span className="flex min-w-0 items-center gap-1.5">
           <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
-          <span className="truncate">{name}</span>
+          <NodeName id={id} name={name} />
+          <StaleMarker id={id} />
         </span>
-        {model && <span className="truncate">{model}</span>}
+        <span className="flex min-w-0 items-center gap-2">
+          <ChainBadge id={id} />
+          {model && <span className="truncate">{model}</span>}
+        </span>
       </div>
       <div
         className={`rounded-node border bg-node shadow-node transition-[border-color,box-shadow] ${

@@ -1,6 +1,14 @@
 import type { MediaAsset } from '@spark-flow/core';
 import { CircleAlert, CircleSlash, type LucideIcon } from 'lucide-react';
+import type { SyntheticEvent } from 'react';
 import { fileUrl } from '../api/studio';
+import { claim, release } from '../audio/player';
+
+// A player's events that keep one sound playing at a time on the page.
+export const oneAtATime = {
+  onPlay: (event: SyntheticEvent<HTMLMediaElement>) => claim(event.currentTarget),
+  onPause: (event: SyntheticEvent<HTMLMediaElement>) => release(event.currentTarget),
+};
 
 export function Media({ asset }: { asset: MediaAsset }) {
   const src = fileUrl(asset.path);
@@ -8,11 +16,11 @@ export function Media({ asset }: { asset: MediaAsset }) {
     case 'image':
       return <img src={src} alt="" loading="lazy" decoding="async" draggable={false} className="block max-h-[560px] w-full bg-media object-contain" />;
     case 'video':
-      return <video src={src} controls loop playsInline preload="metadata" className="nodrag block max-h-[560px] w-full bg-media" />;
+      return <video src={src} controls loop playsInline preload="metadata" {...oneAtATime} className="nodrag block max-h-[560px] w-full bg-media" />;
     case 'audio':
       return (
         <div className="bg-media px-3 py-3">
-          <audio src={src} controls className="nodrag h-9 w-full" />
+          <audio src={src} controls preload="metadata" {...oneAtATime} className="nodrag h-9 w-full" />
         </div>
       );
   }
