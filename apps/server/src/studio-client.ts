@@ -58,8 +58,9 @@ async function refused(res: Response): Promise<Refused> {
 }
 
 const readTimeout = 15_000;
-// Studio checks a job's settings, and on a Spark its memory, before it answers a submit.
-const submitTimeout = 120_000;
+// Studio checks a job's settings, and on a Spark its memory, before it answers a submit; until then the job is not
+// in its list.
+export const submitTimeout = 120_000;
 
 // Server-side calls to Studio: no Origin, so Studio's write check passes. Network errors throw.
 export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioClient {

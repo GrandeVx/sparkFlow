@@ -15,7 +15,7 @@ import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { FlowStore } from '../flows/store';
 import type { LlmClient } from '../llm/client';
-import type { StudioClient } from '../studio-client';
+import { submitTimeout, type StudioClient } from '../studio-client';
 import { activeChain, createChains } from './chain';
 import { ageMs, finished, generation, inFlight, knownStatuses, nodeIn, now, withNode } from './results';
 
@@ -44,9 +44,9 @@ type RunnerOptions = {
   pollMs?: number;
   // A job without a result after this long is recorded as an error, and cancelled in Studio.
   maxPendingMs?: number;
-  // A submit whose answer was lost and whose job is not in Studio's list is looked for once more after this long:
-  // Studio may still have been checking it.
-  secondLookupMs?: number;
+  // A submit whose answer was lost is looked for in Studio's list until its marker is this old: Studio lists a job
+  // only once it has checked it, which can take as long as the submit's timeout.
+  lookupForMs?: number;
   seed?: () => number;
   token?: () => string;
   // Stops following jobs once aborted (tests; a server shutting down).
@@ -69,7 +69,7 @@ export function createRunner({
   llm,
   pollMs = 1500,
   maxPendingMs = 24 * 60 * 60 * 1000,
-  secondLookupMs = 30_000,
+  lookupForMs = submitTimeout + 30_000,
   seed = () => randomInt(2 ** 31),
   token = () => randomBytes(4).toString('hex'),
   signal,
@@ -151,18 +151,30 @@ export function createRunner({
   // LLM requests being answered, by our job id: aborting one cancels it.
   const asking = new Map<string, AbortController>();
 
-  // Sends an LLM request and records its answer. After a restart the request is sent again: it costs no Studio job.
-  function ask(flowId: string, nodeId: string, pending: PendingJob): void {
+  // Sends an LLM request and records its answer. After a restart (`resumed`) the request is sent again if the
+  // provider answers, since it costs no Studio job; if it does not, the run is cleared without a record, as a run
+  // refused for that reason is (a chain then runs the step again, and is told the provider is not running).
+  function ask(flowId: string, nodeId: string, pending: PendingJob, resumed = false): void {
     once(pending.jobId, async () => {
+      const provider = llm?.providers.find((one) => one.id === pending.request.params['provider']);
+      if (resumed && llm !== undefined && provider !== undefined && !(await llm.reachable(provider))) {
+        console.error(`[runner] ${provider.label} is not running: LLM request ${pending.jobId} was not sent again`);
+        await setNode(flowId, nodeId, (node) =>
+          node.pendingJob?.jobId === pending.jobId ? { ...node, pendingJob: undefined } : node,
+        );
+        return;
+      }
       const controller = new AbortController();
       asking.set(pending.jobId, controller);
       const asked = llm === undefined
         ? Promise.reject(new Error('No LLM is configured on the server'))
         : llm.complete(pending.request, signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]));
       const ended = await asked.then(
-        (text) => text === ''
-          ? generation(pending.jobId, pending.request, 'error', [], 'The LLM gave an empty answer')
-          : generation(pending.jobId, pending.request, 'ok', [{ type: 'text', text }]),
+        ({ text, truncated }) => text === ''
+          ? generation(pending.jobId, pending.request, 'error', [], truncated
+            ? 'The LLM reached its length limit before it answered'
+            : 'The LLM gave an empty answer')
+          : { ...generation(pending.jobId, pending.request, 'ok', [{ type: 'text', text }]), ...(truncated ? { truncated: true as const } : {}) },
         (error: unknown) => controller.signal.aborted
           ? generation(pending.jobId, pending.request, 'cancelled')
           : generation(pending.jobId, pending.request, 'error', [], errorText(error)),
@@ -171,12 +183,18 @@ export function createRunner({
     });
   }
 
-  const follow = (flowId: string, nodeId: string, pending: PendingJob) =>
-    (pending.request.target === 'llm' ? ask : track)(flowId, nodeId, pending);
+  const resume = (flowId: string, nodeId: string, pending: PendingJob) =>
+    pending.request.target === 'llm' ? ask(flowId, nodeId, pending, true) : track(flowId, nodeId, pending);
 
   // Turns the marker into a pendingJob for `jobId`; cancels the job if the node is gone or the write fails.
   async function adopt(flowId: string, nodeId: string, marker: Submitting, jobId: string): Promise<'ok' | 'gone' | 'failed'> {
-    const pending: PendingJob = { jobId, request: marker.request, submittedAt: marker.at, inputsHash: marker.inputsHash };
+    const pending: PendingJob = {
+      jobId,
+      request: marker.request,
+      submittedAt: marker.at,
+      ...(marker.inputsHash === undefined ? {} : { inputsHash: marker.inputsHash }),
+      ...(marker.chain === undefined ? {} : { chain: marker.chain }),
+    };
     try {
       const saved = await setNode(flowId, nodeId, (node) =>
         node.submitting?.token === marker.token ? { ...node, submitting: undefined, pendingJob: pending } : node,
@@ -201,21 +219,21 @@ export function createRunner({
   // Settles a marker whose post had no clear answer: adopt the job Studio holds under its title, or clear it.
   function reconcile(flowId: string, nodeId: string, marker: Submitting): void {
     once(marker.token, async () => {
-      for (let failing = false, looked = false; signal?.aborted !== true; await sleep(pollMs)) {
+      for (let failing = false; signal?.aborted !== true; await sleep(pollMs)) {
         const jobs = await studio.jobs().catch((error: unknown) => {
           if (!failing) console.error(`[runner] reading Studio's jobs failed, retrying:`, error);
           return null;
         });
         failing = jobs === null;
-        const gaveUp = ageMs(marker.at) > maxPendingMs;
-        if (jobs !== null || gaveUp) {
-          const found = jobs?.find((job) => job.title === marker.title);
-          if (found === undefined && !looked && !gaveUp) {
-            looked = true;
-            await sleep(secondLookupMs);
-            continue;
-          }
-          await (found === undefined ? clearMarker(flowId, nodeId, marker) : adopt(flowId, nodeId, marker, found.id));
+        const found = jobs?.find((job) => job.title === marker.title);
+        if (found !== undefined) {
+          await adopt(flowId, nodeId, marker, found.id);
+          return;
+        }
+        // Not listed: Studio may still be checking it, until the marker is older than a submit can take.
+        const age = ageMs(marker.at);
+        if ((jobs !== null && age > lookupForMs) || age > maxPendingMs) {
+          await clearMarker(flowId, nodeId, marker);
           return;
         }
       }
@@ -226,7 +244,16 @@ export function createRunner({
 
   // An LLM node: no Studio job and no Studio needed, unless it is shown pictures. Nothing is recorded when the LLM
   // does not answer: it is a service that is started on purpose, not a failed take.
-  async function startLlm(flow: Flow, nodeId: string): Promise<RunnerResult> {
+  // Whether `node` may be claimed for a run, under the flow's lock: it is not running, and a single run (no
+  // `chainId`) finds it in no running chain, a chain's step finds it in that chain, still running.
+  const claimable = (flow: Flow, node: FlowNode, chainId: string | undefined) =>
+    !inFlight(node) && activeChain(flow, node.id)?.id === chainId;
+  const busy = (flow: Flow | null, nodeId: string) =>
+    activeChain(flow, nodeId) === undefined
+      ? fail(409, 'This node is already running')
+      : fail(409, 'This node is part of a "Run from here" that is running; cancel it to run this node alone');
+
+  async function startLlm(flow: Flow, nodeId: string, chainId: string | undefined): Promise<RunnerResult> {
     if (llm === undefined) return fail(503, 'No LLM is configured on the server');
     const { node, inputs, problems } = runInputs(flow, nodeId);
     if (node === undefined) return fail(404, 'No such flow or node');
@@ -236,19 +263,28 @@ export function createRunner({
     const provider = llm.providers.find((one) => one.id === built.request.params['provider']);
     if (provider === undefined) return fail(500, 'The LLM chosen is not configured');
     if (!(await llm.reachable(provider))) return fail(503, `${provider.label} is not running`);
-    const pending: PendingJob = { jobId: `llm-${randomUUID()}`, request: built.request, submittedAt: now(), inputsHash: inputsHash(flow, nodeId) };
-    const claimed = await setNode(flow.id, nodeId, (one) => (inFlight(one) ? one : { ...one, pendingJob: pending }));
-    if (nodeIn(claimed, nodeId)?.pendingJob?.jobId !== pending.jobId) return fail(409, 'This node is already running');
+    const pending: PendingJob = {
+      jobId: `llm-${randomUUID()}`,
+      request: built.request,
+      submittedAt: now(),
+      inputsHash: inputsHash(flow, nodeId),
+      ...(chainId === undefined ? {} : { chain: chainId }),
+    };
+    const claimed = await store.update(flow.id, (current) =>
+      withNode(current, nodeId, (one) => (claimable(current, one, chainId) ? { ...one, pendingJob: pending } : one)),
+    );
+    if (nodeIn(claimed, nodeId)?.pendingJob?.jobId !== pending.jobId) return busy(claimed, nodeId);
     ask(flow.id, nodeId, pending);
     return { status: 202, body: { job: pending.jobId } };
   }
 
-  async function start(flowId: string, nodeId: string): Promise<RunnerResult> {
+  // `chainId`: the chain this run is a step of; without one, a node of a running chain is refused.
+  async function start(flowId: string, nodeId: string, chainId?: string): Promise<RunnerResult> {
     const flow = await store.get(flowId);
     const stored = nodeIn(flow, nodeId);
     if (flow === null || stored === undefined) return fail(404, 'No such flow or node');
-    if (inFlight(stored)) return fail(409, 'This node is already running');
-    if (stored.type === 'llm') return startLlm(flow, nodeId);
+    if (!claimable(flow, stored, chainId)) return busy(flow, nodeId);
+    if (stored.type === 'llm') return startLlm(flow, nodeId, chainId);
     const caps = await studio.capabilities().catch((error: unknown) => {
       console.error('[runner] reading Studio capabilities failed:', error);
       return null;
@@ -271,14 +307,13 @@ export function createRunner({
       request: built.request,
       at: now(),
       inputsHash: inputsHash(flow, nodeId),
+      ...(chainId === undefined ? {} : { chain: chainId }),
     };
     const claimed = await store.update(flowId, (current) => ({
-      ...withNode(current, nodeId, (one) =>
-        one.pendingJob === undefined && one.submitting === undefined ? { ...one, submitting: marker } : one,
-      ),
+      ...withNode(current, nodeId, (one) => (claimable(current, one, chainId) ? { ...one, submitting: marker } : one)),
       studioVersion: caps.state.version,
     }));
-    if (nodeIn(claimed, nodeId)?.submitting?.token !== mark) return fail(409, 'This node is already running');
+    if (nodeIn(claimed, nodeId)?.submitting?.token !== mark) return busy(claimed, nodeId);
 
     const submitted = await studio.submit(built.request, marker.title).catch((error: unknown) => {
       console.error('[runner] submitting a job got no clear answer:', error);
@@ -331,15 +366,17 @@ export function createRunner({
       return fail(500, errorText(error));
     });
 
-  const chains = createChains({ store, start: (flowId, nodeId) => guarded(`running ${flowId}/${nodeId}`, () => start(flowId, nodeId)), cancelNode, once, pollMs, signal });
+  const chains = createChains({
+    store,
+    start: (flowId, nodeId, chainId) => guarded(`running ${flowId}/${nodeId}`, () => start(flowId, nodeId, chainId)),
+    cancelNode,
+    once,
+    pollMs,
+    signal,
+  });
 
   return {
-    run: (flowId, nodeId) =>
-      guarded(`running ${flowId}/${nodeId}`, async () =>
-        activeChain(await store.get(flowId), nodeId) === undefined
-          ? start(flowId, nodeId)
-          : fail(409, 'This node is part of a "Run from here" that is running; cancel it to run this node alone'),
-      ),
+    run: (flowId, nodeId) => guarded(`running ${flowId}/${nodeId}`, () => start(flowId, nodeId)),
 
     runFrom: (flowId, nodeId) => guarded(`running from ${flowId}/${nodeId}`, () => chains.runFrom(flowId, nodeId)),
 
@@ -353,10 +390,11 @@ export function createRunner({
       for (const { id } of await store.list()) {
         const flow = await store.get(id);
         for (const node of flow?.nodes ?? []) {
-          if (node.pendingJob !== undefined) follow(id, node.id, node.pendingJob);
+          if (node.pendingJob !== undefined) resume(id, node.id, node.pendingJob);
           else if (node.submitting !== undefined) reconcile(id, node.id, node.submitting);
         }
         if (flow?.chain?.status === 'running') chains.drive(id, flow.chain.id);
+        if (flow !== null) chains.settle(flow);
       }
     },
 

@@ -60,7 +60,7 @@ let flowId = '';
 let stopped = new AbortController();
 
 const runnerOf = (signal = stopped.signal) =>
-  createRunner({ store: createFlowStore(dataDir), studio: studio.client, pollMs: 1, secondLookupMs: 5, signal });
+  createRunner({ store: createFlowStore(dataDir), studio: studio.client, pollMs: 1, lookupForMs: 20, signal });
 const flowNow = async () => {
   const flow = await store.get(flowId);
   if (flow === null) throw new Error('no flow');
@@ -108,7 +108,9 @@ describe('run from here', () => {
     // b started from a's new picture, not the old one that was selected; d from b's new clip.
     expect(sent[1]?.request.params['image']).toBe('out/job-1.png');
     expect(sent[2]?.request.params['reference_videos']).toEqual(['out/job-2.mp4']);
-    expect((await nodeOf('a'))?.selected).toBeUndefined();
+    // Each step's new take is selected, replacing the one chosen before.
+    expect((await nodeOf('a'))?.selected).toBe('job-1');
+    expect((await nodeOf('d'))?.selected).toBe('job-3');
   });
 
   it('runs each node of a diamond once, after both of its upstream nodes', async () => {
@@ -125,7 +127,11 @@ describe('run from here', () => {
   });
 
   it('stops at the first failure and marks the rest skipped', async () => {
-    await store.update(flowId, (f) => ({ ...f, nodes: f.nodes.map((n) => (n.id === 'b' ? { ...n, name: 'bad' } : n)) }));
+    const chosen = okGeneration('chosen', [{ type: 'video', path: 'chosen.mp4' }]);
+    await store.update(flowId, (f) => ({
+      ...f,
+      nodes: f.nodes.map((n) => (n.id === 'b' ? { ...n, name: 'bad', selected: 'chosen', generations: [chosen] } : n)),
+    }));
     await runnerOf().runFrom(flowId, 'a');
     await ended();
     expect((await flowNow()).chain).toMatchObject({
@@ -133,6 +139,63 @@ describe('run from here', () => {
       steps: [{ node: 'a', state: 'done' }, { node: 'b', state: 'failed', error: 'out of memory' }, { node: 'd', state: 'skipped' }],
     });
     expect(studio.sent()).toHaveLength(2);
+    // The failed step keeps the take the user chose.
+    expect((await nodeOf('b'))?.selected).toBe('chosen');
+  });
+
+  it('skips a step whose node was deleted meanwhile, and runs the rest', async () => {
+    await seed(
+      [node('a', 'image', { prompt: 'a fox' }), node('b', 'video', { prompt: 'runs' }), node('c', 'image', { prompt: 'snow' })],
+      [edge('a', 'b', 'first'), edge('a', 'c', 'images')],
+    );
+    studio.hold('a');
+    await runnerOf().runFrom(flowId, 'a');
+    await vi.waitFor(async () => expect((await nodeOf('a'))?.pendingJob).toBeDefined());
+    await store.update(flowId, (f) => ({ ...f, nodes: f.nodes.filter((n) => n.id !== 'b'), edges: f.edges.filter((e) => e.to.node !== 'b') }));
+    studio.release();
+    await ended();
+    expect((await flowNow()).chain).toMatchObject({
+      status: 'done',
+      steps: [{ node: 'a', state: 'done' }, { node: 'b', state: 'skipped', error: 'The node was deleted' }, { node: 'c', state: 'done' }],
+    });
+  });
+
+  it('refuses a plan it cannot order, as a 400', async () => {
+    const stored = await flowNow();
+    const looped = { ...stored, edges: [...stored.edges, edge('d', 'b', 'refs')] };
+    const runner = createRunner({ store: { ...store, get: async () => looped }, studio: studio.client, pollMs: 1, signal: stopped.signal });
+    expect(await runner.runFrom(flowId, 'a')).toEqual({
+      status: 400,
+      body: { error: 'The nodes downstream form a loop, so they cannot be run in order' },
+    });
+  });
+
+  it('refuses a single run whose claim comes after a chain took the node, so Studio gets it once', async () => {
+    let reached = () => undefined as void;
+    const atGate = new Promise<void>((resolve) => (reached = resolve));
+    let open = () => undefined as void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let gated = true;
+    const slow = {
+      ...studio.client,
+      capabilities: async () => {
+        if (gated) {
+          gated = false;
+          reached();
+          await gate;
+        }
+        return studio.client.capabilities();
+      },
+    };
+    const runner = createRunner({ store: createFlowStore(dataDir), studio: slow, pollMs: 1, lookupForMs: 20, signal: stopped.signal });
+    // The single run of b passed its first look and waits on Studio; the chain from a then takes b.
+    const single = runner.run(flowId, 'b');
+    await atGate;
+    expect(await runner.runFrom(flowId, 'a')).toMatchObject({ status: 202 });
+    open();
+    expect(await single).toMatchObject({ status: 409, body: { error: expect.stringContaining('Run from here') } });
+    await ended();
+    expect(studio.sent().map((job) => job.node)).toEqual(['a', 'b', 'd']);
   });
 
   it('stops when a node cannot start, with its reason', async () => {
@@ -171,6 +234,40 @@ describe('run from here', () => {
     await ended();
     expect(await states()).toEqual(['a:done', 'b:done', 'd:done']);
     expect(studio.sent().map((job) => job.node)).toEqual(['a', 'b', 'd']);
+  });
+
+  it('adopts, after a restart, a step whose job Studio lists only late, rather than submit it again', async () => {
+    const dying = new AbortController();
+    const submit = studio.client.submit;
+    // Studio queues the job 50 ms after the post, whose answer is lost with our process.
+    const late = { ...studio.client, submit: (...args: Parameters<typeof submit>) => (setTimeout(() => void submit(...args), 50), new Promise<never>(() => undefined)) };
+    void createRunner({ store, studio: late, pollMs: 1, signal: dying.signal }).runFrom(flowId, 'a');
+    await vi.waitFor(async () => expect((await nodeOf('a'))?.submitting).toBeDefined());
+    dying.abort();
+
+    await createRunner({ store: createFlowStore(dataDir), studio: studio.client, pollMs: 1, lookupForMs: 1000, signal: stopped.signal }).reattach();
+    await ended();
+    expect(await states()).toEqual(['a:done', 'b:done', 'd:done']);
+    expect(studio.sent().map((job) => job.node)).toEqual(['a', 'b', 'd']);
+  });
+
+  it('keeps a chain cancelled while its step was submitting cancelled across a restart', async () => {
+    // A job that renders for a while, as a real one does.
+    studio.hold('a');
+    const dying = new AbortController();
+    const submit = studio.client.submit;
+    const lost = { ...studio.client, submit: async (...args: Parameters<typeof submit>) => (await submit(...args), new Promise<never>(() => undefined)) };
+    const first = createRunner({ store, studio: lost, pollMs: 1, signal: dying.signal });
+    void first.runFrom(flowId, 'a');
+    await vi.waitFor(async () => expect((await nodeOf('a'))?.submitting).toBeDefined());
+    expect(await first.cancel(flowId, 'a')).toMatchObject({ status: 202 });
+    dying.abort();
+
+    await runnerOf().reattach();
+    await vi.waitFor(() => expect(studio.sent()[0]?.status).toBe('cancelled'));
+    await vi.waitFor(async () => expect((await nodeOf('a'))?.generations.at(-1)?.status).toBe('cancelled'));
+    expect((await flowNow()).chain?.status).toBe('cancelled');
+    expect(studio.sent()).toHaveLength(1);
   });
 
   it('runs a step again after a restart when its submit never reached Studio', async () => {

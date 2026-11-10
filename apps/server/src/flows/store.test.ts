@@ -151,20 +151,28 @@ describe('flow store', () => {
 
   it('lists flows newest first with a cover, skipping unreadable files', async () => {
     const store = createFlowStore(dataDir);
-    const empty = await store.create('Empty');
-    const pictured = await store.create('Pictured');
-    await store.update(pictured.id, (f) => ({
-      ...f,
-      nodes: [node('i', 'image', { generations: [okGeneration('g', [{ type: 'image', path: 'scouts/a.png' }])] })],
-    }));
-    await fs.writeFile(path.join(dataDir, 'flows', 'broken.json'), '{');
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const list = await store.list();
-    expect(list.map((f) => [f.id, f.cover])).toEqual([
-      [pictured.id, { type: 'image', path: 'scouts/a.png' }],
-      [empty.id, null],
-    ]);
-    expect(await store.remove(empty.id)).toEqual({ dropped: [] });
-    expect(await store.get(empty.id)).toBeNull();
+    // Each flow written at its own time: two writes in one millisecond would leave the order to chance.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.parse('2026-11-10T10:00:00.000Z'));
+      const empty = await store.create('Empty');
+      vi.setSystemTime(Date.parse('2026-11-10T10:00:01.000Z'));
+      const pictured = await store.create('Pictured');
+      await store.update(pictured.id, (f) => ({
+        ...f,
+        nodes: [node('i', 'image', { generations: [okGeneration('g', [{ type: 'image', path: 'scouts/a.png' }])] })],
+      }));
+      await fs.writeFile(path.join(dataDir, 'flows', 'broken.json'), '{');
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const list = await store.list();
+      expect(list.map((f) => [f.id, f.cover])).toEqual([
+        [pictured.id, { type: 'image', path: 'scouts/a.png' }],
+        [empty.id, null],
+      ]);
+      expect(await store.remove(empty.id)).toEqual({ dropped: [] });
+      expect(await store.get(empty.id)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

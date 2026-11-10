@@ -97,3 +97,13 @@ describe('a "Run from here" read from the server', () => {
     expect(nodeOf('i')?.data.selected).toBe('g1');
   });
 });
+
+describe('duplicating a node', () => {
+  it('does not copy consent to clone a voice', () => {
+    canvas().load(flowSchema.parse(flow([node('s', 'tts', { params: { consent: 'uploads/a.wav', top_k: 3 } })])));
+    canvas().duplicateNodes(['s']);
+    const copy = canvas().nodes.find((one) => one.id !== 's');
+    expect(copy?.data.params).toEqual({ top_k: 3 });
+    expect(nodeOf('s')?.data.params['consent']).toBe('uploads/a.wav');
+  });
+});

@@ -1,3 +1,5 @@
+import { markup } from './clipboard';
+
 // An `@` typed just before the caret, at the start of the field or after a space, and the word after it.
 const typing = /(?:^|\s)@([^\s@]{0,40})$/;
 
@@ -19,11 +21,8 @@ export function mentionQuery(root: HTMLElement): Query | null {
   return { text, node, start: end - text.length - 1, end, x: box.left, y: box.bottom };
 }
 
-const escaped = (text: string) =>
-  text.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
-
 // Replaces the typed `@word` with a chip for `edge` and a space, through the editing commands, so undo takes it
-// back as one step. The chip goes in with its label: Chrome mangles the whitespace around an empty one.
+// back as one step.
 export function insertMention(query: Query, edge: string, label: string): void {
   const doc = query.node.ownerDocument;
   const range = doc.createRange();
@@ -32,7 +31,5 @@ export function insertMention(query: Query, edge: string, label: string): void {
   const selection = doc.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);
-  // Edge ids are letters, digits, _ and - (core's idSchema): safe inside the markup.
-  const safe = edge.replace(/[^A-Za-z0-9_-]/g, '');
-  doc.execCommand('insertHTML', false, `<span contenteditable="false" data-edge="${safe}" class="mention">@${escaped(label)}</span> `);
+  doc.execCommand('insertHTML', false, `${markup([{ kind: 'mention', edge }], () => label)} `);
 }

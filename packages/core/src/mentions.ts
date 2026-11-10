@@ -1,6 +1,6 @@
 import type { Flow, FlowNode } from './flow';
 import { resolveInputs, type InputProblem, type ResolvedEdge, type ResolvedInputs } from './inputs';
-import { promptPort, type NodeType } from './nodes';
+import { inputPort, promptPort, type NodeType } from './nodes';
 
 // A prompt refers to an incoming edge as `{{edge:<edgeId>}}`.
 const mentionPattern = /\{\{edge:([A-Za-z0-9_-]{1,64})\}\}/g;
@@ -66,7 +66,8 @@ export function resolveMentions(node: FlowNode, edges: readonly ResolvedEdge[]):
 }
 
 // What a run of `nodeId` is built from: the node with its mentions written out, and its inputs, where text that the
-// prompt mentions is not also put before it.
+// prompt mentions is used there only: it is not also put before the prompt, nor sent through its own port (an LLM's
+// context, a song's lyrics). Mentioned pictures, videos and sounds still go through their ports: the mention names them.
 export function runInputs(
   flow: Flow,
   nodeId: string,
@@ -75,11 +76,14 @@ export function runInputs(
   const resolved = resolveInputs(flow, nodeId);
   if (node === undefined) return { node, inputs: resolved.inputs, problems: resolved.problems };
   const mentions = resolveMentions(node, resolved.edges);
-  const port = promptPort[node.type];
-  const unmentioned = resolved.edges.filter((edge) => edge.port === port && !mentions.mentioned.includes(edge.id));
+  const used = resolved.edges.filter(
+    (edge) => !(mentions.mentioned.includes(edge.id) && inputPort(node.type, edge.port)?.type === 'text'),
+  );
   return {
     node: { ...node, prompt: mentions.prompt },
-    inputs: port === undefined ? resolved.inputs : { ...resolved.inputs, [port]: unmentioned.flatMap((edge) => edge.assets) },
+    inputs: Object.fromEntries(
+      Object.keys(resolved.inputs).map((port) => [port, used.filter((edge) => edge.port === port).flatMap((edge) => edge.assets)]),
+    ),
     problems: [...resolved.problems, ...mentions.problems],
   };
 }

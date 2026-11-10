@@ -1,5 +1,6 @@
 import type { Flow } from './flow';
-import { resolveInputs, selectedGeneration } from './inputs';
+import { selectedGeneration } from './inputs';
+import { runInputs } from './mentions';
 
 // cyrb53: a fast 53-bit string hash. Not cryptographic; it tells two inputs apart, which is all a stale marker needs.
 function hash(text: string): string {
@@ -15,14 +16,15 @@ function hash(text: string): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
 }
 
-// What a run of `nodeId` would be made from now: its type, prompt and params, and what each incoming edge gives, in
-// order. A changed upstream output (another generation selected, new text) changes it.
+// What a run of `nodeId` would be made from now, as its adapter sees it: its type, its prompt with mentions written
+// out (so renaming a mentioned node counts), its params, and what each port gets, in order. A changed upstream output
+// (another take selected, new text) changes it; the same output connected again by a new edge does not.
 export function inputsHash(flow: Flow, nodeId: string): string {
-  const node = flow.nodes.find((one) => one.id === nodeId);
+  const { node, inputs } = runInputs(flow, nodeId);
   if (node === undefined) return '';
   const params = Object.entries(node.params).toSorted(([a], [b]) => a.localeCompare(b));
-  const inputs = resolveInputs(flow, nodeId).edges.map((edge) => [edge.id, edge.port, edge.assets]);
-  return hash(JSON.stringify([node.type, node.prompt, params, inputs]));
+  const ports = Object.entries(inputs).toSorted(([a], [b]) => a.localeCompare(b));
+  return hash(JSON.stringify([node.type, node.prompt, params, ports]));
 }
 
 // Whether the node's output was made from something other than what it would be made from now. False for a node

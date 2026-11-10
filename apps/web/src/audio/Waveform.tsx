@@ -2,31 +2,32 @@ import { useEffect, useRef, useState } from 'react';
 import { waveform } from './peaks';
 
 const BARS = 64;
+const flat = Array.from({ length: BARS }, () => 0);
 
-// The sound at `url` drawn as bars, the part played (`progress`, 0 to 1) brighter. It is fetched only once it
-// scrolls into view; until then, and if it cannot be read, a dotted line. Pressing it seeks.
-export function Waveform({ url, progress, onSeek }: { url: string; progress: number; onSeek: (fraction: number) => void }) {
+// The sound at `url` drawn as bars, the part played (`progress`, 0 to 1) brighter. It is read once it scrolls into
+// view (a large file once it is `played`); until then, and if it cannot be read, a flat line. Pressing it seeks.
+export function Waveform({ url, progress, played, onSeek }: { url: string; progress: number; played: boolean; onSeek: (fraction: number) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [peaks, setPeaks] = useState<number[] | null>(null);
 
   useEffect(() => {
     const element = box.current;
-    if (element === null) return;
-    let live = true;
+    if (element === null || peaks !== null) return;
+    const stop = new AbortController();
     const seen = new IntersectionObserver(([entry]) => {
       if (!entry?.isIntersecting) return;
       seen.disconnect();
-      waveform(url, BARS).then(
-        (read) => live && setPeaks(read),
+      waveform(url, stop.signal, played).then(
+        (read) => read && setPeaks(read),
         (error: unknown) => console.error(`[audio] drawing ${url} failed:`, error),
       );
     });
     seen.observe(element);
     return () => {
-      live = false;
       seen.disconnect();
+      stop.abort();
     };
-  }, [url]);
+  }, [url, played, peaks]);
 
   return (
     <div
@@ -39,7 +40,7 @@ export function Waveform({ url, progress, onSeek }: { url: string; progress: num
       className="nodrag h-6 min-w-0 flex-1 cursor-pointer"
     >
       <svg viewBox={`0 0 ${BARS * 3} 24`} preserveAspectRatio="none" className="size-full">
-        {(peaks ?? Array.from({ length: BARS }, () => 0)).map((peak, i) => {
+        {(peaks ?? flat).map((peak, i) => {
           const height = Math.max(1.5, peak * 22);
           return (
             <rect

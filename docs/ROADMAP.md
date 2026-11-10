@@ -49,11 +49,27 @@ Known limits:
 
 Finding: Studio on the Spark carries local changes to `app/server.py` and `app/static/index.html` (backups `*.before-h3` beside them), which add the `h3` quality that upstream 4.4.1 does not offer on a Spark.
 
-## M2
+## M2 — audio, LLM, chains (done 2026-11-11)
 
-Run from here, TTS / Music / LLM nodes, @mentions, context menu, stale markers.
+| Item | State |
+|---|---|
+| Text to Speech and Music nodes (Studio's voice and music routes), takes with waveform | done, reviewed |
+| LLM node with configurable OpenAI-compatible providers | done, reviewed; not run against a real model |
+| @mentions in prompts, following Studio's reference numbering | done, reviewed |
+| Run from here: server-side chain, resumed after a restart | done, reviewed |
+| Stale markers, delete generation, node context menu | done, reviewed |
 
-Done when: a 3-node chain completes with the tab closed.
+Checked against the real Spark: one speech take, one 10 s music take, a Text → Image → Video chain with the tab reloaded mid-chain, the stale marker after an upstream change, every context-menu action, and the "not running" state of the LLM provider.
+
+Not checked: a real LLM answer (the Qwen3.8 service is stopped and we do not start it); the voice-clone path against Studio with a real reference clip (the consent control was checked in the UI only); IME input in the prompt editor; Firefox and Safari (the editor relies on `execCommand`); the lost-submit recovery for voice and music takes against a real queue.
+
+Known limits:
+- Starting and stopping the LLM service from the UI is not built; it needs the user's approval. While the service is down the LLM node reports it and runs nothing.
+- A literal `{{edge:x}}` typed into a prompt becomes a mention chip after a reload; fixing it needs an escape in core's mention resolver.
+- The inputs hash changed during review, so generations made before that show as out of date until re-run.
+- LLM image limits (8 images, 20 MB per request) are our own constants.
+- A waveform is drawn only for files up to 8 MB until the take is first played.
+- The delete confirmation dialog does not trap Tab focus.
 
 ## M3
 

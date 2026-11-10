@@ -30,11 +30,13 @@ describe('tts adapter', () => {
     ]);
   });
 
-  it('clones a connected voice only with consent, and sends what the clip says', () => {
-    expect(errorsOf(buildRequest(tts(), { voice: clip }, caps))).toEqual([
-      "Cloning a voice needs the speaker's consent: confirm you have it",
-    ]);
-    const built = buildRequest(tts({ params: { seed: 7, consent: true, ref_text: ' Hi, it is me. ' } }), { voice: clip }, caps);
+  it('clones a connected voice only with consent to that very clip, and sends what the clip says', () => {
+    const refused = ['Confirm you may use this voice'];
+    expect(errorsOf(buildRequest(tts(), { voice: clip }, caps))).toEqual(refused);
+    // A consent from before M2's contract, and one given for another clip, are none.
+    expect(errorsOf(buildRequest(tts({ params: { seed: 7, consent: true } }), { voice: clip }, caps))).toEqual(refused);
+    expect(errorsOf(buildRequest(tts({ params: { seed: 7, consent: 'uploads/other.wav' } }), { voice: clip }, caps))).toEqual(refused);
+    const built = buildRequest(tts({ params: { seed: 7, consent: 'uploads/me.wav', ref_text: ' Hi, it is me. ' } }), { voice: clip }, caps);
     expect(paramsOf(built)).toEqual({ text: 'Hello there.', seed: 7, ref_audio: 'uploads/me.wav', consent: true, ref_text: 'Hi, it is me.' });
   });
 

@@ -23,6 +23,11 @@ describe('LLM adapter', () => {
     expect(buildLlmRequest(llm(), { images: pic }, [blind])).toEqual({ ok: false, errors: ['Small does not take images'] });
   });
 
+  it('refuses more pictures than one request carries', () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ type: 'image' as const, path: `scouts/${i}.png` }));
+    expect(buildLlmRequest(llm(), { images: many }, [qwen])).toEqual({ ok: false, errors: ['At most 8 images in one request'] });
+  });
+
   it('refuses no prompt and no provider', () => {
     expect(buildLlmRequest(node('l', 'llm'), {}, [qwen])).toEqual({ ok: false, errors: ['Write a prompt or connect a Text node'] });
     expect(buildLlmRequest(llm(), {}, [])).toEqual({ ok: false, errors: ['No LLM is configured on the server'] });

@@ -2,6 +2,7 @@ import { type Flow, type NodeType, type PortType } from '@spark-flow/core';
 import { applyEdgeChanges, applyNodeChanges, type EdgeChange, type NodeChange, type XYPosition } from '@xyflow/react';
 import { create } from 'zustand';
 import { docKey, toCanvas, toFlow, type CanvasEdge, type CanvasNode, type FlowMeta, type NodeData } from '../flow/convert';
+import { withoutConsent } from '../nodes/consent';
 import { nodeCatalog } from './catalog';
 
 type Snapshot = { nodes: CanvasNode[]; edges: CanvasEdge[] };
@@ -248,13 +249,13 @@ export const useCanvas = create<CanvasState>()((set, get) => {
     duplicateNodes(ids) {
       const picked = get().nodes.filter((node) => ids.includes(node.id));
       if (picked.length === 0) return;
-      // A copy starts with no runs: generations belong to the server.
+      // A copy starts with no runs (generations belong to the server) and no consent to clone a voice.
       const copies: CanvasNode[] = picked.map((node) => ({
         id: crypto.randomUUID(),
         type: node.type,
         position: { x: node.position.x + 40, y: node.position.y + 40 },
         selected: true,
-        data: { ...node.data, generations: [], pendingJob: undefined, submitting: undefined, selected: undefined },
+        data: { ...node.data, params: withoutConsent(node.data.params), generations: [], pendingJob: undefined, submitting: undefined, selected: undefined },
       }));
       edit((state) => ({ nodes: [...state.nodes.map((node) => ({ ...node, selected: false })), ...copies] }));
     },

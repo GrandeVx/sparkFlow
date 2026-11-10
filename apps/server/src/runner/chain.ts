@@ -7,8 +7,8 @@ import type { RunnerResult } from './runner';
 
 type ChainOptions = {
   store: FlowStore;
-  // A single run, without the chain's refusal.
-  start(flowId: string, nodeId: string): Promise<RunnerResult>;
+  // A run of one node on behalf of chain `chainId`, which its claim lets through.
+  start(flowId: string, nodeId: string, chainId: string): Promise<RunnerResult>;
   cancelNode(flowId: string, nodeId: string): Promise<RunnerResult>;
   once(key: string, task: () => Promise<void>): void;
   pollMs: number;
@@ -20,6 +20,8 @@ export type Chains = {
   cancel(flowId: string, chain: Chain): Promise<RunnerResult>;
   // Follows a running chain to its end; once per chain.
   drive(flowId: string, chainId: string): void;
+  // After a restart: cancels what a cancelled chain left running (a step that was still being submitted).
+  settle(flow: Flow): void;
 };
 
 // The flow's running chain, when `nodeId` is one of its steps.
@@ -96,8 +98,9 @@ export function createChains({ store, start, cancelNode, once, pollMs, signal }:
     }
     const node = nodeIn(flow, current.node);
     if (node === undefined) {
-      await fail(flowId, chainId, index, 'failed', 'The node was removed');
-      return false;
+      // The rest still runs; a node that needed this one's output reports what it lacks when its turn comes.
+      await setStep(flowId, chainId, index, { state: 'skipped', error: 'The node was deleted' });
+      return true;
     }
     if (!runs(node)) {
       await setStep(flowId, chainId, index, { state: 'passed' });
@@ -106,14 +109,10 @@ export function createChains({ store, start, cancelNode, once, pollMs, signal }:
     const key = `${chainId}/${index}`;
     if (current.state === 'waiting') {
       const at = now();
-      // Its new take is its output, whatever was selected before.
-      const marked = await update(flowId, chainId, (one, stored) => ({
-        ...withNode(stored, node.id, (it) => ({ ...it, selected: undefined })),
-        chain: { ...one, steps: one.steps.map((it, i) => (i === index ? { ...it, state: 'running', at } : it)) },
-      }));
+      const marked = await setStep(flowId, chainId, index, { state: 'running', at });
       if (marked?.chain?.steps[index]?.at !== at) return true;
       started.add(key);
-      const result = await start(flowId, node.id);
+      const result = await start(flowId, node.id, chainId);
       const after = await store.get(flowId);
       if (after?.chain?.id !== chainId || after.chain.status !== 'running') {
         // Cancelled while it was being started.
@@ -141,7 +140,11 @@ export function createChains({ store, start, cancelNode, once, pollMs, signal }:
       return true;
     }
     if (made.status === 'ok') {
-      await setStep(flowId, chainId, index, { state: 'done' });
+      // Its new take is its output, for the steps after it; a failed step keeps the take the user chose.
+      await update(flowId, chainId, (one, stored) => ({
+        ...withNode(stored, node.id, (it) => ({ ...it, selected: made.id })),
+        chain: { ...one, steps: one.steps.map((it, i) => (i === index ? { ...it, state: 'done' } : it)) },
+      }));
       return true;
     }
     await fail(flowId, chainId, index, made.status === 'cancelled' ? 'cancelled' : 'failed', made.error);
@@ -163,20 +166,35 @@ export function createChains({ store, start, cancelNode, once, pollMs, signal }:
   return {
     drive,
 
+    settle(flow) {
+      const chain = flow.chain;
+      if (chain?.status !== 'cancelled') return;
+      for (const node of flow.nodes) {
+        if ((node.submitting?.chain ?? node.pendingJob?.chain) !== chain.id) continue;
+        void cancelSoon(flow.id, node.id).catch((error: unknown) =>
+          console.error(`[chain] cancelling ${node.id} of cancelled chain ${chain.id} failed:`, error),
+        );
+      }
+    },
+
     async runFrom(flowId, nodeId) {
       const flow = await store.get(flowId);
       if (flow === null || nodeIn(flow, nodeId) === undefined) return { status: 404, body: { error: 'No such flow or node' } };
       // Refused while another chain runs, or a node of this one is already running.
       const refusal = (current: Flow) => {
         if (current.chain?.status === 'running') return 'A "Run from here" is already running in this flow';
-        const busy = chainOrder(current, nodeId)
+        const plan = chainOrder(current, nodeId);
+        if (!plan.ok) return plan.error;
+        const busy = plan.order
           .map((id) => nodeIn(current, id))
           .find((one) => one !== undefined && inFlight(one));
         return busy === undefined ? null : `${busy.name || busy.type} is already running`;
       };
+      const plan = chainOrder(flow, nodeId);
+      if (!plan.ok) return { status: 400, body: { error: plan.error } };
       const refused = refusal(flow);
       if (refused !== null) return { status: 409, body: { error: refused } };
-      const order = chainOrder(flow, nodeId);
+      const order = plan.order;
       const chain: Chain = {
         id: randomUUID(),
         from: nodeId,

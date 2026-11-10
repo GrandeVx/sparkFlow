@@ -39,7 +39,7 @@ export const nodeTypes = {
   tts: {
     inputs: [
       { id: 'text', label: 'Text', type: 'text' },
-      // A voice to clone: Studio needs the speaker's consent for it.
+      // A voice to clone: Studio needs the speaker's consent for it (the node's `consent` param, see adapters/tts.ts).
       { id: 'voice', label: 'Voice', type: 'audio' },
     ],
     outputs: ['audio'],

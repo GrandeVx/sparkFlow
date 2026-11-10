@@ -1,20 +1,12 @@
-import { isStale, selectedGeneration } from '@spark-flow/core';
 import { Check, CircleAlert, CircleSlash, Clock, LoaderCircle, SkipForward, type LucideIcon } from 'lucide-react';
 import { useCanvas } from '../canvas/store';
-import { toFlow, toFlowNode } from '../flow/convert';
 import type { StepView } from '../run/chainView';
 import { useChain } from '../run/useChain';
 import { Tooltip } from '../ui/Tooltip';
+import { staleNodes } from './stale';
 
-// Whether the node's output was made from other inputs than it has now. Not while it runs: the run will answer it.
-function useStale(id: string): boolean {
-  return useCanvas((state) => {
-    const node = state.nodes.find((one) => one.id === id);
-    if (state.meta === null || node === undefined || node.data.pendingJob || node.data.submitting) return false;
-    if (selectedGeneration(toFlowNode(node))?.inputsHash === undefined) return false;
-    return isStale(toFlow(state.meta, state.nodes, state.edges), id);
-  });
-}
+// Whether the node's output was made from other inputs than it has now (see staleNodes).
+const useStale = (id: string) => useCanvas((state) => staleNodes(state).has(id));
 
 // A small dot beside the name of a node whose output is out of date.
 export function StaleMarker({ id }: { id: string }) {

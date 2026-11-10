@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { chainOrder } from './chain';
 import { edge, flow, node, okGeneration, pictureNode } from './fixtures';
-import type { Edge } from './flow';
+import { flowSchema, type Edge } from './flow';
 import { mentionToken, runInputs } from './mentions';
 import { inputsHash, isStale } from './stale';
 
@@ -19,6 +19,16 @@ describe('mentions', () => {
     expect(ready?.prompt).toBe('Draw a red fox in snow');
     expect(inputs['prompt']).toEqual([{ type: 'text', text: 'Cinematic.' }]);
     expect(problems).toEqual([]);
+  });
+
+  it("sends a mentioned text once: not also as an LLM's context or a song's lyrics", () => {
+    const llm = flow(
+      [text('c', 'A bakery.'), text('d', 'In Rome.'), node('l', 'llm', { prompt: `About ${mentionToken('c-l-context')}` })],
+      [edge('c', 'l', 'context'), edge('d', 'l', 'context')],
+    );
+    expect(runInputs(llm, 'l')).toMatchObject({ node: { prompt: 'About A bakery.' }, inputs: { context: [{ type: 'text', text: 'In Rome.' }] } });
+    const song = flow([text('w', 'la la'), node('m', 'music', { prompt: `jazz, sung: ${mentionToken('w-m-lyrics')}` })], [edge('w', 'm', 'lyrics')]);
+    expect(runInputs(song, 'm')).toMatchObject({ node: { prompt: 'jazz, sung: la la' }, inputs: { caption: [], lyrics: [] } });
   });
 
   it("names a video's references as Studio numbers them, a video's own sound first when it is a reference", () => {
@@ -54,9 +64,15 @@ describe('chainOrder', () => {
     const edges: Edge[] = [edge('a', 'b', 'images'), edge('a', 'c', 'first'), edge('b', 'd', 'first'), edge('c', 'd', 'refVideos'), edge('x', 'd', 'last')];
     const nodes = [node('d', 'video'), node('c', 'video'), node('b', 'image'), node('a', 'image'), node('x', 'image')];
     // Ties go in the flow's node order: c is listed before b.
-    expect(chainOrder(flow(nodes, edges), 'a')).toEqual(['a', 'c', 'b', 'd']);
-    expect(chainOrder(flow(nodes, edges), 'b')).toEqual(['b', 'd']);
-    expect(chainOrder(flow(nodes, edges), 'nope')).toEqual([]);
+    expect(chainOrder(flow(nodes, edges), 'a')).toEqual({ ok: true, order: ['a', 'c', 'b', 'd'] });
+    expect(chainOrder(flow(nodes, edges), 'b')).toEqual({ ok: true, order: ['b', 'd'] });
+    expect(chainOrder(flow(nodes, edges), 'nope')).toEqual({ ok: false, error: 'No such node' });
+  });
+
+  it('refuses a loop rather than give a shorter plan, and a flow file cannot hold one', () => {
+    const looped = flow([node('a', 'image'), node('b', 'video'), node('c', 'image')], [edge('a', 'b', 'first'), edge('b', 'c', 'images'), edge('c', 'b', 'last')]);
+    expect(chainOrder(looped, 'a')).toEqual({ ok: false, error: 'The nodes downstream form a loop, so they cannot be run in order' });
+    expect(flowSchema.safeParse(looped).error?.issues.map((issue) => issue.message)).toEqual(['the edges form a loop']);
   });
 });
 
@@ -73,6 +89,21 @@ describe('isStale', () => {
     expect(isStale(upstream, 'i')).toBe(true);
     const params = { ...fresh, nodes: fresh.nodes.map((one) => (one.id === 'i' ? { ...one, params: { seed: 3 } } : one)) };
     expect(isStale(params, 'i')).toBe(true);
+  });
+
+  it("counts a mentioned node's new name, but not the same output connected again", () => {
+    const madeFrom = (f: ReturnType<typeof flow>) =>
+      flow(f.nodes.map((one) => (one.id === 'v' ? { ...one, generations: [made(inputsHash(f, 'v'))] } : one)), f.edges);
+    const base = flow([pictureNode('p'), node('v', 'video', { prompt: `start on ${mentionToken('p-v-first')}` })], [edge('p', 'v', 'first')]);
+    const fresh = madeFrom(base);
+    const renamed = { ...fresh, nodes: fresh.nodes.map((one) => (one.id === 'p' ? { ...one, name: 'Hero' } : one)) };
+    expect(isStale(renamed, 'v')).toBe(true);
+
+    const plain = madeFrom(flow([pictureNode('p'), node('v', 'video', { prompt: 'go' })], [edge('p', 'v', 'first')]));
+    const reconnected = { ...plain, edges: [{ ...edge('p', 'v', 'first'), id: 'new-edge' }] };
+    expect(isStale(reconnected, 'v')).toBe(false);
+    const unmentionedRename = { ...plain, nodes: plain.nodes.map((one) => (one.id === 'p' ? { ...one, name: 'Hero' } : one)) };
+    expect(isStale(unmentionedRename, 'v')).toBe(false);
   });
 
   it("follows the upstream node's selected generation, and is false without a hash", () => {

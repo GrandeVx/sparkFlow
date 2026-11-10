@@ -18,6 +18,8 @@ export const generationSchema = z.object({
   error: z.string().optional(),
   // inputsHash() of what it was made from (inputs and params); absent on generations from before M2.
   inputsHash: z.string().optional(),
+  // An LLM answer that stopped at the provider's length limit (finish_reason "length").
+  truncated: z.literal(true).optional(),
 });
 export type Generation = z.infer<typeof generationSchema>;
 
@@ -27,6 +29,8 @@ export const pendingJobSchema = z.object({
   request: studioRequestSchema,
   submittedAt: isoSchema,
   inputsHash: z.string().optional(),
+  // The chain that started it, when one did.
+  chain: idSchema.optional(),
 });
 export type PendingJob = z.infer<typeof pendingJobSchema>;
 
@@ -37,6 +41,7 @@ export const submittingSchema = z.object({
   request: studioRequestSchema,
   at: isoSchema,
   inputsHash: z.string().optional(),
+  chain: idSchema.optional(),
 });
 export type Submitting = z.infer<typeof submittingSchema>;
 
@@ -85,6 +90,22 @@ export const chainSchema = z.object({
 });
 export type Chain = z.infer<typeof chainSchema>;
 
+// Whether following edges from some node leads back to it.
+function hasLoop(edges: readonly { from: { node: string }; to: { node: string } }[]): boolean {
+  const done = new Set<string>();
+  const visiting = new Set<string>();
+  const visit = (id: string): boolean => {
+    if (visiting.has(id)) return true;
+    if (done.has(id)) return false;
+    visiting.add(id);
+    const looped = edges.some((edge) => edge.from.node === id && visit(edge.to.node));
+    visiting.delete(id);
+    done.add(id);
+    return looped;
+  };
+  return edges.some((edge) => visit(edge.from.node));
+}
+
 export const flowSchema = z
   .object({
     schema: z.literal(1),
@@ -117,5 +138,7 @@ export const flowSchema = z
       else if (!port.multi && seen.has(into)) fail(`${into} takes one edge`);
       seen.add(`${edge.from.node}>${into}`).add(into);
     }
+    // A self-edge is reported above.
+    if (hasLoop(flow.edges.filter((edge) => edge.from.node !== edge.to.node))) fail('the edges form a loop');
   });
 export type Flow = z.infer<typeof flowSchema>;

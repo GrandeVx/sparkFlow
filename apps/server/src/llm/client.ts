@@ -7,23 +7,26 @@ export type LlmClient = {
   providers: readonly LlmProvider[];
   // Whether it answers `GET /v1/models` within a short time.
   reachable(provider: LlmProvider): Promise<boolean>;
-  // The answer to an LLM request (see buildLlmRequest). Throws on any failure, an abort included.
-  complete(request: StudioRequest, signal: AbortSignal): Promise<string>;
+  // The answer to an LLM request (see buildLlmRequest); `truncated` when it stopped at the length limit. Throws on
+  // any failure, an abort included.
+  complete(request: StudioRequest, signal: AbortSignal): Promise<{ text: string; truncated: boolean }>;
 };
 
 // The providers of the config file; none when it does not exist. An unreadable or invalid file stops the server.
 export function loadProviders(file: string): LlmProvider[] {
-  let text: string;
+  let json: unknown;
   try {
-    text = readFileSync(file, 'utf8');
+    json = JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
       console.warn(`[llm] no provider file at ${file}: LLM nodes cannot run (see llm-providers.example.json)`);
       return [];
     }
-    throw error;
+    throw new Error(`Invalid LLM provider file ${file}: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
   }
-  const parsed = llmProvidersSchema.safeParse(JSON.parse(text));
+  const parsed = llmProvidersSchema.safeParse(json);
   if (!parsed.success) throw new Error(`Invalid LLM provider file ${file}: ${z.prettifyError(parsed.error)}`);
   return parsed.data;
 }
@@ -38,12 +41,29 @@ const paramsSchema = z.object({
 });
 // The OpenAI chat completion, as far as we read it.
 const answerSchema = z.looseObject({
-  choices: z.array(z.looseObject({ message: z.looseObject({ content: z.string().nullable() }) })).min(1),
+  choices: z
+    .array(z.looseObject({ message: z.looseObject({ content: z.string().nullable() }), finish_reason: z.string().nullish() }))
+    .min(1),
 });
 const errorSchema = z.looseObject({ error: z.union([z.string(), z.looseObject({ message: z.string() })]) });
 
-// A thinking model may put its reasoning before the answer.
-const withoutThinking = (text: string) => text.replace(/^\s*<think>[\s\S]*?<\/think>/, '').trim();
+// A thinking model may put its reasoning before the answer: `<think>...</think>` first, only `...</think>` when the
+// chat template opened the tag itself, or `<think>...` alone when it stopped while reasoning. Only reasoning that
+// opens the answer is taken out; a tag later in the answer is the answer's.
+export function withoutThinking(text: string): string {
+  const open = '<think>';
+  const close = '</think>';
+  const start = text.trimStart();
+  if (start.startsWith(open)) {
+    const end = start.indexOf(close);
+    return end < 0 ? '' : start.slice(end + close.length).trim();
+  }
+  const end = text.indexOf(close);
+  return end >= 0 && !text.slice(0, end).includes(open) ? text.slice(end + close.length).trim() : text.trim();
+}
+
+// The most bytes of pictures one request carries, in all, before base64.
+export const imageBytesLimit = 20 * 1024 * 1024;
 
 const reachTimeout = 2_000;
 
@@ -68,14 +88,22 @@ export function llmClient(
       const params = paramsSchema.parse(request.params);
       const provider = providers.find((one) => one.id === params.provider);
       if (provider === undefined) throw new Error(`The LLM ${params.provider} is no longer configured on the server`);
-      const images = await Promise.all(
-        params.images.map(async (path) => {
-          const found = await file(path).catch((error: unknown) => {
+      const files = await Promise.all(
+        params.images.map((path) =>
+          file(path).catch((error: unknown) => {
             throw new Error(`Could not read ${path} from Studio`, { cause: error });
-          });
-          return { type: 'image_url', image_url: { url: `data:${found.type};base64,${Buffer.from(found.data).toString('base64')}` } };
-        }),
+          }),
+        ),
       );
+      const bytes = files.reduce((sum, found) => sum + found.data.byteLength, 0);
+      if (bytes > imageBytesLimit) {
+        const mb = (n: number) => (n / 1024 / 1024).toFixed(1).replace(/\.0$/, '');
+        throw new Error(`The connected images are ${mb(bytes)} MB; at most ${mb(imageBytesLimit)} MB in one request`);
+      }
+      const images = files.map((found) => ({
+        type: 'image_url',
+        image_url: { url: `data:${found.type};base64,${Buffer.from(found.data).toString('base64')}` },
+      }));
       const messages = [
         ...(params.system === undefined ? [] : [{ role: 'system', content: params.system }]),
         { role: 'user', content: images.length === 0 ? params.prompt : [{ type: 'text', text: params.prompt }, ...images] },
@@ -95,7 +123,8 @@ export function llmClient(
       }
       const answer = answerSchema.safeParse(body);
       if (!answer.success) throw new Error(`${provider.label} answered in a form we do not read`);
-      return withoutThinking(answer.data.choices[0]?.message.content ?? '');
+      const [choice] = answer.data.choices;
+      return { text: withoutThinking(choice?.message.content ?? ''), truncated: choice?.finish_reason === 'length' };
     },
   };
 }

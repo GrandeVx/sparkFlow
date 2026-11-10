@@ -44,7 +44,7 @@ export function ParamsBar({ id, params, specs, catalogue, asset, children }: Pro
   const entries = Object.entries(specs).filter(([key]) => key !== catalogue?.param);
   const before = Boolean(catalogue && model) || entries.length > 0 || Boolean(children);
   return (
-    <div className="nodrag flex h-11 items-center gap-0.5 rounded-xl border border-line bg-node px-1.5 whitespace-nowrap shadow-float">
+    <div data-params-bar className="nodrag flex h-11 items-center gap-0.5 rounded-xl border border-line bg-node px-1.5 whitespace-nowrap shadow-float">
       {catalogue && model && (
         <ModelPicker label={labelOf(catalogue.param)} catalogue={catalogue} value={String(paramValue(params, catalogue.param, model) ?? '')} onChange={(value) => set(catalogue.param, value)} />
       )}

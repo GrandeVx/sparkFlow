@@ -8,13 +8,13 @@ import { createApp } from '../app';
 import { createFlowStore, type FlowStore } from '../flows/store';
 import { createRunner } from '../runner/runner';
 import type { StudioClient } from '../studio-client';
-import { llmClient, loadProviders } from './client';
+import { imageBytesLimit, llmClient, loadProviders, withoutThinking } from './client';
 
 const qwen: LlmProvider = { id: 'qwen38', label: 'Qwen3.8 Flash Next', baseUrl: 'http://llm.test:8888', model: 'qwen3.8-flash-next', vision: true };
 const blind: LlmProvider = { id: 'small', label: 'Small', baseUrl: 'http://small.test', model: 'small-1', vision: false };
 
 // An OpenAI-compatible server, as a fetch: `up` false is a stopped service. `hold` keeps answers back until aborted.
-function openai(options: { up?: boolean; hold?: boolean; status?: number } = {}) {
+function openai(options: { up?: boolean; hold?: boolean; status?: number; finish?: string } = {}) {
   const asked: { url: string; body: { model: string; messages: { role: string; content: unknown }[]; stream: boolean } }[] = [];
   const fetchFn: typeof fetch = async (input, init) => {
     const url = String(input);
@@ -29,7 +29,8 @@ function openai(options: { up?: boolean; hold?: boolean; status?: number } = {})
       });
     }
     if (options.status !== undefined) return Response.json({ error: { message: 'model not loaded' } }, { status: options.status });
-    return Response.json({ choices: [{ message: { role: 'assistant', content: '<think>a bakery, so</think>\nFresh every dawn.' } }] });
+    const message = { role: 'assistant', content: '<think>a bakery, so</think>\nFresh every dawn.' };
+    return Response.json({ choices: [{ message, finish_reason: options.finish ?? 'stop' }] });
   };
   return { fetchFn, asked };
 }
@@ -50,13 +51,36 @@ describe('LLM client', () => {
   it('asks for a completion, not streamed, and keeps the answer without its thinking', async () => {
     const server = openai();
     const client = llmClient([qwen], server.fetchFn, studioDown.file);
-    expect(await client.complete(request({ prompt: 'A tagline.' }), new AbortController().signal)).toBe('Fresh every dawn.');
+    expect(await client.complete(request({ prompt: 'A tagline.' }), new AbortController().signal)).toEqual({
+      text: 'Fresh every dawn.',
+      truncated: false,
+    });
     expect(server.asked).toEqual([
       {
         url: 'http://llm.test:8888/v1/chat/completions',
         body: { model: 'qwen3.8-flash-next', messages: [{ role: 'user', content: 'A tagline.' }], stream: false },
       },
     ]);
+  });
+
+  it('takes out only the reasoning that opens an answer, however its tags came', () => {
+    expect(withoutThinking('<think>hm</think> Fresh.')).toBe('Fresh.');
+    // The chat template opened the tag itself.
+    expect(withoutThinking('so, a bakery</think>\nFresh.')).toBe('Fresh.');
+    // Stopped while still reasoning: no answer at all.
+    expect(withoutThinking('<think>so, a bakery, and')).toBe('');
+    // A tag the answer itself writes stays, and so does everything after the reasoning.
+    expect(withoutThinking('Wrap it in <think> and </think> tags.')).toBe('Wrap it in <think> and </think> tags.');
+    expect(withoutThinking('<think>hm</think> Use <think> here.')).toBe('Use <think> here.');
+  });
+
+  it('says when an answer stopped at the length limit, and refuses pictures over the byte limit', async () => {
+    const cut = llmClient([qwen], openai({ finish: 'length' }).fetchFn, studioDown.file);
+    expect(await cut.complete(request({ prompt: 'x' }), new AbortController().signal)).toEqual({ text: 'Fresh every dawn.', truncated: true });
+    const huge = llmClient([qwen], openai().fetchFn, async () => ({ type: 'image/png', data: new ArrayBuffer(imageBytesLimit * 0.6) }));
+    await expect(huge.complete(request({ prompt: 'x', images: ['a.png', 'b.png'] }), new AbortController().signal)).rejects.toThrow(
+      'The connected images are 24 MB; at most 20 MB in one request',
+    );
   });
 
   it('sends context as the system message and pictures inline, read from Studio', async () => {
@@ -100,8 +124,19 @@ describe('LLM client', () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'spark-flow-llm-'));
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(loadProviders(path.join(dir, 'missing.json'))).toEqual([]);
-    await writeFile(path.join(dir, 'bad.json'), JSON.stringify([{ ...qwen, baseUrl: 'ftp://x' }, qwen]));
-    expect(() => loadProviders(path.join(dir, 'bad.json'))).toThrow(/Invalid LLM provider file/);
+    const refused = async (baseUrl: string) => {
+      await writeFile(path.join(dir, 'bad.json'), JSON.stringify([{ ...qwen, baseUrl }]));
+      return () => loadProviders(path.join(dir, 'bad.json'));
+    };
+    expect(await refused('ftp://llm.test')).toThrow(/Invalid LLM provider file .*bad\.json/);
+    expect(await refused('http://user:secret@llm.test')).toThrow(/no credentials, query or hash/);
+    expect(await refused('http://llm.test/?x=1')).toThrow(/no credentials, query or hash/);
+    expect(await refused('http://llm.test/#x')).toThrow(/no credentials, query or hash/);
+    expect(await refused('http://llm.test:8888/v1/')).toThrow(/ends before \/v1/);
+    expect(loadProviders(path.join(dir, 'missing.json'))).toEqual([]);
+    expect((await refused('http://llm.test/api'))()).toMatchObject([{ baseUrl: 'http://llm.test/api' }]);
+    await writeFile(path.join(dir, 'broken.json'), '[{');
+    expect(() => loadProviders(path.join(dir, 'broken.json'))).toThrow(/^Invalid LLM provider file .*broken\.json: /);
   });
 });
 
@@ -136,6 +171,29 @@ describe('runner: an LLM node', () => {
       inputsHash: expect.any(String),
     });
     expect((await nodeOf())?.pendingJob).toBeUndefined();
+  });
+
+  it('records that an answer was cut off at the length limit', async () => {
+    await runnerWith(openai({ finish: 'length' })).run(flowId, 'l');
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toHaveLength(1));
+    expect((await nodeOf())?.generations[0]).toMatchObject({ status: 'ok', truncated: true });
+  });
+
+  it('after a restart, sends a request again only when the provider answers', async () => {
+    const pending = { jobId: 'llm-1', request: request({ prompt: 'x' }), submittedAt: new Date().toISOString() };
+    await store.update(flowId, (f) => ({ ...f, nodes: f.nodes.map((n) => (n.id === 'l' ? { ...n, pendingJob: pending } : n)) }));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const down = openai({ up: false });
+    await runnerWith(down).reattach();
+    await vi.waitFor(async () => expect((await nodeOf())?.pendingJob).toBeUndefined());
+    expect((await nodeOf())?.generations).toEqual([]);
+    expect(down.asked).toEqual([]);
+
+    await store.update(flowId, (f) => ({ ...f, nodes: f.nodes.map((n) => (n.id === 'l' ? { ...n, pendingJob: pending } : n)) }));
+    const up = openai();
+    await runnerWith(up).reattach();
+    await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('ok'));
+    expect(up.asked).toHaveLength(1);
   });
 
   it('records nothing and says so when the provider is not running', async () => {

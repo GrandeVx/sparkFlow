@@ -26,6 +26,8 @@ export function Take({ take, number, output, onChoose, onDelete }: Props) {
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [length, setLength] = useState(0);
+  // Played at least once: a file too large to draw unasked is drawn then.
+  const [played, setPlayed] = useState(false);
   const asset = take.assets.find((one): one is MediaAsset => one.type === 'audio');
 
   const more = (
@@ -88,6 +90,7 @@ export function Take({ take, number, output, onChoose, onDelete }: Props) {
         onPlay={(event) => {
           oneAtATime.onPlay(event);
           setPlaying(true);
+          setPlayed(true);
         }}
         onPause={(event) => {
           oneAtATime.onPause(event);
@@ -113,6 +116,7 @@ export function Take({ take, number, output, onChoose, onDelete }: Props) {
       <Waveform
         url={url}
         progress={length > 0 ? time / length : 0}
+        played={played}
         onSeek={(fraction) => {
           const element = audio.current;
           if (element && length > 0) element.currentTime = fraction * length;

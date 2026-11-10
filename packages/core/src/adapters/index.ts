@@ -8,7 +8,7 @@ import type { Adapter, Built } from './shared';
 import { ttsAdapter } from './tts';
 import { videoAdapter } from './video';
 
-export { buildLlmRequest } from './llm';
+export { buildLlmRequest, llmImageLimit } from './llm';
 export type { Adapter, Built } from './shared';
 
 // Node types that run a Studio job. Text and Upload nodes only give what they hold; an LLM node runs buildLlmRequest.

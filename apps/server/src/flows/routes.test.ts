@@ -60,6 +60,17 @@ describe('/app-api/flows', () => {
     expect((await app.request(`/app-api/flows/${flow.id}`, json('PUT', { ...flow, nodes: 'x' }))).status).toBe(400);
     expect((await app.request(`/app-api/flows/${flow.id}`, json('PUT', { ...flow, id: 'other' }))).status).toBe(400);
     expect((await app.request('/app-api/flows/..%2Fsecret')).status).toBe(404);
+    const looped = {
+      ...flow,
+      nodes: [node('a', 'image'), node('b', 'video')],
+      edges: [
+        { id: 'e1', from: { node: 'a' }, to: { node: 'b', port: 'first' } },
+        { id: 'e2', from: { node: 'b' }, to: { node: 'a', port: 'images' } },
+      ],
+    };
+    const refused = await app.request(`/app-api/flows/${flow.id}`, json('PUT', looped));
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain('the edges form a loop');
   });
 
   it('sits behind the request guard', async () => {

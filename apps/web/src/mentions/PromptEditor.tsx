@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { useCanvas } from '../canvas/store';
 import { insertMention, mentionQuery, type Query } from './caret';
+import { copied, markup, pasted, PROMPT_TYPE } from './clipboard';
 import { labelChips, render, serialise } from './editor';
 import { MentionList } from './MentionList';
 import { useMentionables } from './useMentionables';
@@ -9,7 +10,7 @@ type Props = { id: string; value: string; placeholder: string; label?: string };
 
 // A node's prompt, where `@` mentions one of its connected inputs. A contenteditable the browser edits itself, so
 // typing, undo, IME and the caret behave as in any field; the DOM is written from the prompt only when the prompt
-// changes from outside (see editor.ts). Paste takes plain text only.
+// changes from outside (see editor.ts). Copy and paste keep mentions between prompt fields (see clipboard.ts).
 export function PromptEditor({ id, value, placeholder, label = 'Prompt' }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   // The prompt the DOM shows now, and the last `value` written into it. The DOM is written only when `value`
@@ -48,9 +49,38 @@ export function PromptEditor({ id, value, placeholder, label = 'Prompt' }: Props
     setActive(0);
   };
 
+  const labelOf = (edge: string) => inputs.find((one) => one.edge === edge)?.name ?? 'input';
+
+  // The selection in this field as a prompt, or null when nothing in it is selected.
+  const selection = (): string | null => {
+    const root = ref.current;
+    const current = document.getSelection();
+    if (root === null || current === null || current.rangeCount === 0 || current.isCollapsed) return null;
+    const range = current.getRangeAt(0);
+    return root.contains(range.commonAncestorContainer) ? serialise(range.cloneContents()) : null;
+  };
+
+  const copy = (event: ClipboardEvent, cut: boolean) => {
+    const prompt = selection();
+    if (prompt === null) return;
+    event.preventDefault();
+    const { text, data } = copied(prompt, labelOf);
+    event.clipboardData.setData('text/plain', text);
+    event.clipboardData.setData(PROMPT_TYPE, data);
+    if (cut) document.execCommand('delete');
+  };
+
+  // Our own copies keep their mentions of this node's inputs; anything else goes in as plain text.
+  const paste = (event: ClipboardEvent) => {
+    event.preventDefault();
+    const pieces = pasted(event.clipboardData.getData(PROMPT_TYPE), new Map(inputs.map((one) => [one.edge, one.name])));
+    if (pieces === null) document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+    else document.execCommand('insertHTML', false, markup(pieces, labelOf));
+  };
+
   const pick = (edge: string) => {
     if (query === null) return;
-    insertMention(query, edge, inputs.find((one) => one.edge === edge)?.name ?? '');
+    insertMention(query, edge, labelOf(edge));
     read();
   };
 
@@ -107,10 +137,9 @@ export function PromptEditor({ id, value, placeholder, label = 'Prompt' }: Props
           composing.current = false;
           read();
         }}
-        onPaste={(event) => {
-          event.preventDefault();
-          document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
-        }}
+        onCopy={(event) => copy(event, false)}
+        onCut={(event) => copy(event, true)}
+        onPaste={paste}
         onDrop={(event) => event.preventDefault()}
         className="prompt-editor nodrag nowheel max-h-60 min-h-10 overflow-y-auto rounded-sm text-sm leading-[1.45] font-medium break-words whitespace-pre-wrap text-fg outline-none focus-visible:ring-2 focus-visible:ring-focus/60 focus-visible:ring-offset-4 focus-visible:ring-offset-node"
       />

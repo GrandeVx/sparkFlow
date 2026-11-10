@@ -53,7 +53,7 @@ let tokens = 0;
 let stopped = new AbortController();
 
 const runnerOf = (overrides: Partial<Parameters<typeof createRunner>[0]> = {}) =>
-  createRunner({ store, studio: studio.client, pollMs: 1, seed: () => 42, token: () => `tok${++tokens}`, signal: stopped.signal, secondLookupMs: 5, ...overrides });
+  createRunner({ store, studio: studio.client, pollMs: 1, seed: () => 42, token: () => `tok${++tokens}`, signal: stopped.signal, lookupForMs: 20, ...overrides });
 const nodeOf = async (id = 'i'): Promise<FlowNode | undefined> => (await store.get(flowId))?.nodes.find((n) => n.id === id);
 const done = (id: string, outputs = [`scouts/${id}/scout_s42.png`]) => studio.set(id, { status: 'done', outputs });
 // Neither running nor being submitted.
@@ -262,7 +262,7 @@ describe('runner: no orphaned jobs', () => {
     await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('ok'));
   });
 
-  it('looks for a lost submit once more later, as Studio may still have been checking it', async () => {
+  it('keeps looking for a lost submit while Studio may still be checking it, and adopts it', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const submit = studio.client.submit;
     // Studio lists the job only after our first look.
@@ -273,7 +273,7 @@ describe('runner: no orphaned jobs', () => {
         throw new DOMException('timed out', 'TimeoutError');
       },
     };
-    expect(await runnerOf({ studio: slow, secondLookupMs: 60 }).run(flowId, 'i')).toMatchObject({ status: 502 });
+    expect(await runnerOf({ studio: slow, lookupForMs: 200 }).run(flowId, 'i')).toMatchObject({ status: 502 });
     await vi.waitFor(async () => expect((await nodeOf())?.pendingJob?.jobId).toBe('job-1'));
   });
 

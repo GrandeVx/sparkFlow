@@ -5,7 +5,12 @@ import { idSchema } from './flow';
 export const llmProviderSchema = z.object({
   id: idSchema,
   label: z.string().min(1),
-  baseUrl: z.url({ protocol: /^https?$/ }).transform((url) => url.replace(/\/+$/, '')),
+  // The server's root: `/v1/...` is added to it.
+  baseUrl: z
+    .url({ protocol: /^https?$/ })
+    .transform((url) => url.replace(/\/+$/, ''))
+    .refine((url) => !/^https?:\/\/[^/]*@/i.test(url) && !/[?#]/.test(url), 'a baseUrl has no credentials, query or hash')
+    .refine((url) => !/^https?:\/\/[^/]+\/(.*\/)?v1$/i.test(url), 'a baseUrl ends before /v1, which is added to it'),
   model: z.string().min(1),
   vision: z.boolean(),
 });

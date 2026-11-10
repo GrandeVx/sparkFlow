@@ -1,7 +1,10 @@
+import { nodeOutput } from '@spark-flow/core';
 import { AudioLines } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useCapabilities } from '../api/studio';
 import { useCanvas } from '../canvas/store';
-import type { NodeData } from '../flow/convert';
+import { toFlowNode, type NodeData } from '../flow/convert';
+import { consentGiven, withConsent } from './consent';
 
 // Studio's own words about cloning (`licence` of /api/voice/state): the sentences about consent.
 function consentNote(licence: unknown): string | null {
@@ -11,15 +14,20 @@ function consentNote(licence: unknown): string | null {
 }
 
 // A Text to Speech node's voice: Studio's own, or the connected clip to clone, which needs the speaker's consent
-// (Studio refuses the take without it) and may say what the clip says.
+// (Studio refuses the take without it), given for that clip (see consent.ts), and may say what the clip says.
 export function VoiceSection({ id, params }: { id: string; params: NodeData['params'] }) {
   const caps = useCapabilities();
   const updateNode = useCanvas((state) => state.updateNode);
-  const voice = useCanvas((state) => {
-    const edge = state.edges.find((one) => one.target === id && one.targetHandle === 'voice');
-    return edge && (state.nodes.find((node) => node.id === edge.source)?.data.name ?? 'A clip');
-  });
-  const set = (key: string, value: string | boolean) => updateNode(id, { params: { ...params, [key]: value } });
+  const voice = useCanvas(
+    useShallow((state) => {
+      const edge = state.edges.find((one) => one.target === id && one.targetHandle === 'voice');
+      const from = edge && state.nodes.find((node) => node.id === edge.source);
+      if (edge === undefined) return undefined;
+      const clip = from && nodeOutput(toFlowNode(from)).find((asset) => asset.type === 'audio');
+      return { name: from?.data.name ?? 'A clip', clip: clip?.type === 'audio' ? clip.path : undefined };
+    }),
+  );
+  const set = (key: string, value: string) => updateNode(id, { params: { ...params, [key]: value } });
 
   if (voice === undefined) {
     return (
@@ -35,13 +43,14 @@ export function VoiceSection({ id, params }: { id: string; params: NodeData['par
     <div className="flex flex-col gap-2 border-t border-line px-4 py-2.5 text-[13px]">
       <span className="flex items-center gap-2 font-medium text-fg">
         <span className="size-2 shrink-0 rounded-full bg-port-audio" />
-        <span className="truncate">Voice: {voice}</span>
+        <span className="truncate">Voice: {voice.name}</span>
       </span>
       <label className="nodrag flex items-start gap-2 text-fg">
         <input
           type="checkbox"
-          checked={params['consent'] === true}
-          onChange={(event) => set('consent', event.target.checked)}
+          checked={consentGiven(params, voice.clip)}
+          disabled={voice.clip === undefined}
+          onChange={(event) => voice.clip !== undefined && updateNode(id, { params: withConsent(params, voice.clip, event.target.checked) })}
           className="mt-0.5 size-3.5 shrink-0 accent-fg"
         />
         <span>

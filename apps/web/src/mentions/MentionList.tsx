@@ -13,7 +13,7 @@ export function MentionList({ id, options, active, x, y, onPick }: Props) {
       id={id}
       role="listbox"
       aria-label="Connected inputs"
-      className="fixed z-50 max-h-64 w-60 overflow-y-auto rounded-xl border border-line bg-raised/95 p-1.5 text-sm text-fg shadow-float backdrop-blur-md"
+      className="fixed z-50 max-h-64 w-72 overflow-y-auto rounded-xl border border-line bg-raised/95 p-1.5 text-sm text-fg shadow-float backdrop-blur-md"
       style={{ left: x, top: y + 6 }}
     >
       {options.length === 0 && <li className="px-2 py-1.5 text-[13px] text-fg-subtle">No connected input has that name</li>}
@@ -30,6 +30,7 @@ export function MentionList({ id, options, active, x, y, onPick }: Props) {
               onPick(option.edge);
             }}
             className="flex h-9 cursor-default items-center gap-2.5 rounded-lg px-2 font-medium aria-selected:bg-hover"
+            title={`${option.name}, into ${option.port}`}
           >
             {option.thumb?.type === 'image' ? (
               <img src={fileUrl(option.thumb.path)} alt="" className="size-6 rounded-md object-cover" />
@@ -41,7 +42,11 @@ export function MentionList({ id, options, active, x, y, onPick }: Props) {
               </span>
             )}
             <span className="truncate">{option.name}</span>
-            <span className={`ml-auto size-2 shrink-0 rounded-full ${portBg[option.type]}`} aria-label={option.type} />
+            {/* The port it goes into: mentioning it moves its text into the prompt, so which port matters. */}
+            <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs font-normal text-fg-subtle">
+              {option.port}
+              <span className={`size-2 rounded-full ${portBg[option.type]}`} aria-hidden />
+            </span>
           </li>
         );
       })}

@@ -75,6 +75,9 @@ export function LlmNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
               <div className="nodrag nowheel max-h-80 min-h-[160px] cursor-text overflow-y-auto px-4 py-3.5 pr-24 text-[13px] leading-[1.55] whitespace-pre-wrap text-fg select-text">
                 {answer}
               </div>
+              {shown?.truncated && (
+                <p className="border-t border-line px-4 py-2 text-xs text-fg-subtle">Answer was cut off at the model's length limit</p>
+              )}
               <div className="absolute top-2.5 right-2.5 flex gap-1.5">
                 {data.generations.length > 1 && shown && <History nodeId={id} generations={data.generations} shown={shown} inline />}
                 <CopyAnswer text={answer} />

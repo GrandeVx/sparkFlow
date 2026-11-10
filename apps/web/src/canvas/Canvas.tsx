@@ -8,7 +8,7 @@ import {
   type OnConnectEnd,
   type XYPosition,
 } from '@xyflow/react';
-import { useCallback, useState, type DragEvent } from 'react';
+import { useCallback, useState, type DragEvent, type MouseEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useCapabilities } from '../api/studio';
 import { handleOffset } from '../nodes/layout';
@@ -27,6 +27,13 @@ import { useShortcuts } from './shortcuts';
 import { useCanvas } from './store';
 import { Toolbar } from './Toolbar';
 import { TitlePill, ViewPill } from './TopBar';
+
+// Right-click on a node opens its menu at the pointer. Kept out of the component: React Flow hands it to every node,
+// and a new function each render would re-render them all.
+const openMenuAt = (event: MouseEvent, node: CanvasNode) => {
+  event.preventDefault();
+  openNodeMenu(node.id, event.clientX, event.clientY);
+};
 
 export function Canvas() {
   const { nodes, edges, viewport, tool } = useCanvas(
@@ -112,10 +119,7 @@ export function Canvas() {
         onNodesChange={useCanvas.getState().onNodesChange}
         onEdgesChange={useCanvas.getState().onEdgesChange}
         onNodeDragStart={() => canvas().checkpoint()}
-        onNodeContextMenu={(event, node) => {
-          event.preventDefault();
-          openNodeMenu(node.id, event.clientX, event.clientY);
-        }}
+        onNodeContextMenu={openMenuAt}
         onConnect={(connection: Connection) => connect(connection)}
         onConnectEnd={onConnectEnd}
         isValidConnection={(connection) => checkConnection(connection, caps).ok}
