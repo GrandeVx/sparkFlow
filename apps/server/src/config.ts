@@ -13,6 +13,8 @@ const configSchema = z.object({
   ALLOWED_HOSTS: z.string().optional(),
   // Flow files live in `<DATA_DIR>/flows`.
   DATA_DIR: z.string().min(1).default('./data'),
+  // A JSON list of LLM providers (see llm-providers.example.json).
+  LLM_PROVIDERS_FILE: z.string().min(1).default('./llm-providers.json'),
 });
 
 export type Config = {
@@ -21,6 +23,7 @@ export type Config = {
   host: string;
   allowedHosts: readonly string[];
   dataDir: string;
+  llmProvidersFile: string;
 };
 
 function parseHosts(list: string): string[] {
@@ -35,7 +38,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!parsed.success) {
     throw new Error(`Invalid environment: ${z.prettifyError(parsed.error)}`);
   }
-  const { STUDIO_URL, PORT, HOST, ALLOWED_HOSTS, DATA_DIR } = parsed.data;
+  const { STUDIO_URL, PORT, HOST, ALLOWED_HOSTS, DATA_DIR, LLM_PROVIDERS_FILE } = parsed.data;
   const defaults = ['127.0.0.1', 'localhost', ...(wildcardHosts.has(HOST) ? [] : [HOST])];
   return {
     studioUrl: STUDIO_URL.replace(/\/+$/, ''),
@@ -43,5 +46,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     host: HOST,
     allowedHosts: [...new Set(parseHosts(ALLOWED_HOSTS ?? defaults.join(',')))],
     dataDir: DATA_DIR,
+    llmProvidersFile: LLM_PROVIDERS_FILE,
   };
 }

@@ -16,14 +16,28 @@ export const generationSchema = z.object({
   request: studioRequestSchema,
   assets: z.array(assetSchema),
   error: z.string().optional(),
+  // inputsHash() of what it was made from (inputs and params); absent on generations from before M2.
+  inputsHash: z.string().optional(),
 });
 export type Generation = z.infer<typeof generationSchema>;
 
-export const pendingJobSchema = z.object({ jobId: idSchema, request: studioRequestSchema, submittedAt: isoSchema });
+// For an LLM request (`target: "llm"`) `jobId` is ours: there is no Studio job.
+export const pendingJobSchema = z.object({
+  jobId: idSchema,
+  request: studioRequestSchema,
+  submittedAt: isoSchema,
+  inputsHash: z.string().optional(),
+});
 export type PendingJob = z.infer<typeof pendingJobSchema>;
 
 // Written before a job is posted; `title` (carrying `token`) finds the job in Studio's list if the post's answer is lost.
-export const submittingSchema = z.object({ token: idSchema, title: z.string(), request: studioRequestSchema, at: isoSchema });
+export const submittingSchema = z.object({
+  token: idSchema,
+  title: z.string(),
+  request: studioRequestSchema,
+  at: isoSchema,
+  inputsHash: z.string().optional(),
+});
 export type Submitting = z.infer<typeof submittingSchema>;
 
 export const flowNodeSchema = z.object({
@@ -51,6 +65,26 @@ export const edgeSchema = z.object({
 });
 export type Edge = z.infer<typeof edgeSchema>;
 
+// A "Run from here": the start node and every node downstream, in the order they run. Owned by the runner, kept in
+// the flow file so it resumes after a restart; the last one stays when it ends, to show what ran and what was skipped.
+// A step that is `running` was started at `at`: its result is the node's first generation recorded since.
+export const chainStepSchema = z.object({
+  node: idSchema,
+  state: z.enum(['waiting', 'running', 'done', 'passed', 'failed', 'cancelled', 'skipped']),
+  at: isoSchema.optional(),
+  error: z.string().optional(),
+});
+export type ChainStep = z.infer<typeof chainStepSchema>;
+export const chainSchema = z.object({
+  id: idSchema,
+  from: idSchema,
+  status: z.enum(['running', 'done', 'failed', 'cancelled']),
+  startedAt: isoSchema,
+  endedAt: isoSchema.optional(),
+  steps: z.array(chainStepSchema).min(1),
+});
+export type Chain = z.infer<typeof chainSchema>;
+
 export const flowSchema = z
   .object({
     schema: z.literal(1),
@@ -64,6 +98,7 @@ export const flowSchema = z
     viewport: z.object({ x: z.number(), y: z.number(), zoom: z.number().positive() }),
     nodes: z.array(flowNodeSchema),
     edges: z.array(edgeSchema),
+    chain: chainSchema.optional(),
   })
   .superRefine((flow, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: 'custom', message });

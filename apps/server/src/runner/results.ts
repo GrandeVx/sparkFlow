@@ -36,4 +36,7 @@ export const withNode = (flow: Flow, nodeId: string, change: (node: FlowNode) =>
   nodes: flow.nodes.map((node) => (node.id === nodeId ? change(node) : node)),
 });
 
-export const nodeIn = (flow: Flow | null, nodeId: string) => flow?.nodes.find((node) => node.id === nodeId);
+export const nodeIn = (flow: Flow | null | undefined, nodeId: string) => flow?.nodes.find((node) => node.id === nodeId);
+
+// Running in Studio or an LLM, or being submitted.
+export const inFlight = (node: FlowNode) => node.pendingJob !== undefined || node.submitting !== undefined;

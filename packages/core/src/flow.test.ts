@@ -106,7 +106,7 @@ describe('resolveInputs', () => {
       [node('t', 'text', { prompt: 'a fox' }), picked, upload, node('v', 'video')],
       [edge('t', 'v', 'prompt'), edge('u', 'v', 'refs'), edge('i', 'v', 'refs')],
     );
-    expect(resolveInputs(f, 'v')).toEqual({
+    expect(resolveInputs(f, 'v')).toMatchObject({
       inputs: {
         prompt: [{ type: 'text', text: 'a fox' }],
         first: [],

@@ -17,7 +17,11 @@ export const studioRoutes = [
   { method: 'GET', path: '/api/discover' },
   { method: 'GET', path: '/api/edit/state' },
   { method: 'GET', path: '/api/voice/state' },
+  // A take's record (its word check, length) and, while it is made, its sound as it comes (app/voice.py).
+  { method: 'GET', path: '/api/voice/takes/:id' },
+  { method: 'GET', path: '/api/voice/takes/:id/live' },
   { method: 'GET', path: '/api/music/state' },
+  { method: 'GET', path: '/api/music/takes/:id' },
   { method: 'GET', path: '/api/sound/state' },
   { method: 'GET', path: '/files/*' },
 ] as const satisfies readonly { method: 'GET' | 'POST'; path: string }[];

@@ -2,13 +2,16 @@ import { serve } from '@hono/node-server';
 import { createApp } from './app';
 import { loadConfig } from './config';
 import { createFlowStore } from './flows/store';
+import { llmClient, loadProviders } from './llm/client';
 import { createRunner } from './runner/runner';
 import { studioClient } from './studio-client';
 
 const config = loadConfig(process.env);
 const store = createFlowStore(config.dataDir);
-const runner = createRunner({ store, studio: studioClient(config.studioUrl, fetch) });
-const app = createApp({ ...config, flows: { store, runner } });
+const studio = studioClient(config.studioUrl, fetch);
+const llm = llmClient(loadProviders(config.llmProvidersFile), fetch, studio.file);
+const runner = createRunner({ store, studio, llm });
+const app = createApp({ ...config, flows: { store, runner }, llm });
 
 // requestTimeout 0: uploads up to 512 MB over Tailscale can outlast Node's 300 s default.
 serve(

@@ -1,14 +1,16 @@
 import type { Flow } from '@spark-flow/core';
+import { flow as makeFlow, node, okGeneration } from '@spark-flow/core/fixtures';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app';
 import type { Runner } from '../runner/runner';
-import { createFlowStore } from './store';
+import { createFlowStore, type FlowStore } from './store';
 
 const runner: Runner = {
   run: async (flowId, nodeId) => ({ status: 202, body: { job: `${flowId}/${nodeId}` } }),
+  runFrom: async (flowId, nodeId) => ({ status: 202, body: { chain: `${flowId}/${nodeId}`, nodes: [nodeId] } }),
   cancel: async () => ({ status: 409, body: { error: 'This node is not running' } }),
   reattach: async () => undefined,
   release: vi.fn(async () => undefined),
@@ -20,8 +22,9 @@ const json = (method: string, body: unknown, headers: Record<string, string> = {
 });
 
 let app: ReturnType<typeof createApp>;
+let store: FlowStore;
 beforeEach(async () => {
-  const store = createFlowStore(await mkdtemp(path.join(tmpdir(), 'spark-flow-routes-')));
+  store = createFlowStore(await mkdtemp(path.join(tmpdir(), 'spark-flow-routes-')));
   app = createApp({ studioUrl: 'http://studio.test', allowedHosts: ['localhost'], flows: { store, runner } });
 });
 
@@ -70,5 +73,23 @@ describe('/app-api/flows', () => {
     expect(run.status).toBe(202);
     expect(await run.json()).toEqual({ job: 'f1/n1' });
     expect((await app.request('/app-api/flows/f1/nodes/n1/cancel', { method: 'POST' })).status).toBe(409);
+    const from = await app.request('/app-api/flows/f1/nodes/n1/run-from', { method: 'POST' });
+    expect(from.status).toBe(202);
+    expect(await from.json()).toEqual({ chain: 'f1/n1', nodes: ['n1'] });
+  });
+
+  it('deletes a generation, and the selection of it, and nothing else', async () => {
+    const { id } = await store.create('Fox');
+    const takes = [okGeneration('g1', [{ type: 'image', path: 'a.png' }]), okGeneration('g2', [{ type: 'image', path: 'b.png' }])];
+    await store.update(id, () => makeFlow([node('i', 'image', { selected: 'g1', generations: takes })], [], id));
+    const res = await app.request(`/app-api/flows/${id}/nodes/i/generations/g1`, { method: 'DELETE' });
+    expect(res.status).toBe(200);
+    const kept = (await store.get(id))?.nodes[0];
+    expect(kept?.generations.map((one) => one.id)).toEqual(['g2']);
+    expect(kept?.selected).toBeUndefined();
+    expect(((await res.json()) as Flow).nodes[0]?.generations).toHaveLength(1);
+    expect((await app.request(`/app-api/flows/${id}/nodes/i/generations/g1`, { method: 'DELETE' })).status).toBe(404);
+    expect((await app.request(`/app-api/flows/${id}/nodes/nope/generations/g2`, { method: 'DELETE' })).status).toBe(404);
+    expect((await app.request('/app-api/flows/missing/nodes/i/generations/g2', { method: 'DELETE' })).status).toBe(404);
   });
 });

@@ -57,9 +57,34 @@ export function flowRoutes(store: FlowStore, runner: Runner): Hono {
   });
 
   app.post('/:id/nodes/:nodeId/run', async (c) => answer(c, await runner.run(c.req.param('id'), c.req.param('nodeId'))));
+  app.post('/:id/nodes/:nodeId/run-from', async (c) =>
+    answer(c, await runner.runFrom(c.req.param('id'), c.req.param('nodeId'))),
+  );
   app.post('/:id/nodes/:nodeId/cancel', async (c) =>
     answer(c, await runner.cancel(c.req.param('id'), c.req.param('nodeId'))),
   );
+
+  // Generations are the runner's, so a client save cannot drop one: this does. The files stay in Studio.
+  app.delete('/:id/nodes/:nodeId/generations/:generationId', async (c) => {
+    const { id, nodeId, generationId } = c.req.param();
+    const stored = await store.get(id);
+    if (stored === null) return notFound(c);
+    const node = stored.nodes.find((one) => one.id === nodeId);
+    if (!node?.generations.some((one) => one.id === generationId)) return c.json({ error: 'No such node or generation' }, 404);
+    const flow = await store.update(id, (current) => ({
+      ...current,
+      nodes: current.nodes.map((one) =>
+        one.id === nodeId
+          ? {
+              ...one,
+              generations: one.generations.filter((generation) => generation.id !== generationId),
+              ...(one.selected === generationId ? { selected: undefined } : {}),
+            }
+          : one,
+      ),
+    }));
+    return flow === null ? notFound(c) : c.json(flow);
+  });
 
   return app;
 }

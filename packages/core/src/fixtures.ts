@@ -30,6 +30,32 @@ export const caps: Capabilities = capabilitiesSchema.parse({
     models: [{ id: 'qwen', label: 'Qwen 2.1 Turbo', note: '8 steps' }],
     pictures: 10,
   },
+  // Trimmed from the live `/api/voice/state` and `/api/music/state`.
+  voice: {
+    available: true,
+    why: '',
+    label: 'TensorFold CUDA · DGX Spark',
+    defaults: { temperature: 1.0, top_p: 0.9, top_k: 30 },
+    ranges: { temperature: [0.1, 2.0], top_p: [0.1, 1.0], top_k: [1, 200] },
+    text_limit: 6000,
+    reference_seconds: [2.0, 60.0],
+  },
+  music: {
+    engine: 'yue2',
+    engine_names: { yue2: 'YuE2', music3: 'MiniMax Music 3' },
+    engines: {
+      yue2: { available: true, why: '', defaults: {}, ranges: {}, seconds: [10, 300], caption_limit: 2000, lyrics_limit: 6000 },
+      music3: {
+        available: true,
+        why: '',
+        defaults: { steps: 30, dit_cfg: 1.7, ar_cfg: 1.5, top_k: 50 },
+        ranges: { steps: [8, 60], dit_cfg: [1.0, 5.0], ar_cfg: [1.0, 5.0], top_k: [1, 500] },
+        seconds: [10, 300],
+        caption_limit: 2000,
+        lyrics_limit: 6000,
+      },
+    },
+  },
 });
 
 export function okGeneration(id: string, assets: Generation['assets']): Generation {

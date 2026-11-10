@@ -33,6 +33,7 @@ function fakeStudio() {
       put({ ...job, status: 'cancelled' });
       return { ok: true };
     },
+    file: async (path) => ({ type: 'image/png', data: new TextEncoder().encode(`png:${path}`).buffer }),
   };
   const set = (id: string, change: Partial<FakeJob>) => {
     const job = jobs.get(id);
@@ -52,7 +53,7 @@ let tokens = 0;
 let stopped = new AbortController();
 
 const runnerOf = (overrides: Partial<Parameters<typeof createRunner>[0]> = {}) =>
-  createRunner({ store, studio: studio.client, pollMs: 1, seed: () => 42, token: () => `tok${++tokens}`, signal: stopped.signal, ...overrides });
+  createRunner({ store, studio: studio.client, pollMs: 1, seed: () => 42, token: () => `tok${++tokens}`, signal: stopped.signal, secondLookupMs: 5, ...overrides });
 const nodeOf = async (id = 'i'): Promise<FlowNode | undefined> => (await store.get(flowId))?.nodes.find((n) => n.id === id);
 const done = (id: string, outputs = [`scouts/${id}/scout_s42.png`]) => studio.set(id, { status: 'done', outputs });
 // Neither running nor being submitted.
@@ -95,7 +96,7 @@ describe('runner: a run', () => {
     done('job-1');
     await vi.waitFor(async () => expect((await nodeOf())?.pendingJob).toBeUndefined());
     expect((await nodeOf())?.generations).toEqual([
-      { id: 'job-1', createdAt: expect.any(String), status: 'ok', request: scout, assets: [{ type: 'image', path: 'scouts/job-1/scout_s42.png' }] },
+      { id: 'job-1', createdAt: expect.any(String), inputsHash: expect.any(String), status: 'ok', request: scout, assets: [{ type: 'image', path: 'scouts/job-1/scout_s42.png' }] },
     ]);
   });
 
@@ -261,6 +262,21 @@ describe('runner: no orphaned jobs', () => {
     await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('ok'));
   });
 
+  it('looks for a lost submit once more later, as Studio may still have been checking it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const submit = studio.client.submit;
+    // Studio lists the job only after our first look.
+    const slow: StudioClient = {
+      ...studio.client,
+      submit: async (...args) => {
+        setTimeout(() => void submit(...args), 20);
+        throw new DOMException('timed out', 'TimeoutError');
+      },
+    };
+    expect(await runnerOf({ studio: slow, secondLookupMs: 60 }).run(flowId, 'i')).toMatchObject({ status: 502 });
+    await vi.waitFor(async () => expect((await nodeOf())?.pendingJob?.jobId).toBe('job-1'));
+  });
+
   it('clears the marker and records nothing when the lost submit never reached Studio', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const lost: StudioClient = { ...studio.client, submit: () => Promise.reject(new TypeError('fetch failed')) };
@@ -345,6 +361,9 @@ describe('runner: ending', () => {
     await runnerOf({ studio: paused, maxPendingMs: 30 }).run(flowId, 'i');
     await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.error).toMatch(/^No result from Studio/));
     expect(log.mock.calls.filter(([line]) => String(line).includes('status we do not know'))).toHaveLength(1);
+
+    // Given up on, the job is cancelled in Studio too.
+    expect(studio.status('job-1')).toBe('cancelled');
 
     const invalid: StudioClient = { ...studio.client, job: () => Promise.reject(new Error('reply failed validation')) };
     await runnerOf({ studio: invalid, maxPendingMs: 30, token: () => 'tok2' }).run(flowId, 'i');

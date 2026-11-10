@@ -2,7 +2,9 @@ import {
   capabilitiesSchema,
   studioEditStateSchema,
   studioJobSchema,
+  studioMusicStateSchema,
   studioRenderStateSchema,
+  studioVoiceStateSchema,
   type Capabilities,
   type StudioRequest,
 } from '@spark-flow/core';
@@ -25,22 +27,33 @@ export type StudioClient = {
   // null: Studio does not know the job.
   job(id: string): Promise<JobState | null>;
   cancel(id: string): Promise<{ ok: true } | Refused>;
+  // A file under `/files/`, e.g. a picture an LLM node is shown.
+  file(path: string): Promise<{ type: string; data: ArrayBuffer }>;
 };
 
-// FastAPI's error body: a message, or for a request it could not read (422) a list of { loc, msg }.
+// The routes of requests that are not `POST /api/jobs` (see requestTargets).
+const takeRoutes = { voice: '/api/voice/takes', music: '/api/music/takes' } as const;
+
+// Studio's error body is `{ error }` (app/server.py errors() and malformed()); FastAPI's own is `{ detail }`, a
+// message or for a request it could not read (422) a list of { loc, msg }.
 const detailSchema = z.looseObject({
-  detail: z.union([
-    z.string(),
-    z.array(z.looseObject({ loc: z.array(z.union([z.string(), z.number()])).optional(), msg: z.string() })),
-  ]),
+  error: z.string().optional(),
+  detail: z
+    .union([
+      z.string(),
+      z.array(z.looseObject({ loc: z.array(z.union([z.string(), z.number()])).optional(), msg: z.string() })),
+    ])
+    .optional(),
 });
 
 async function refused(res: Response): Promise<Refused> {
-  const detail = detailSchema.safeParse(await res.json().catch(() => null)).data?.detail;
+  const body = detailSchema.safeParse(await res.json().catch(() => null)).data;
+  const detail = body?.detail;
   const error =
-    typeof detail === 'string'
+    body?.error ??
+    (typeof detail === 'string'
       ? detail
-      : detail?.map(({ loc, msg }) => [loc?.slice(1).join('.'), msg].filter(Boolean).join(': ')).join('; ');
+      : detail?.map(({ loc, msg }) => [loc?.slice(1).join('.'), msg].filter(Boolean).join(': ')).join('; '));
   return { ok: false, status: res.status, error: error || `Studio answered ${res.status}` };
 }
 
@@ -62,14 +75,26 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
 
   return {
     async capabilities() {
-      const [state, edit] = await Promise.all([
+      // Voice and music are optional: their failure stops only those nodes.
+      const optional = <T>(path: string, schema: z.ZodType<T>) =>
+        read(path, schema).catch((error: unknown) => {
+          console.error(`[studio] reading ${path} failed:`, error);
+          return undefined;
+        });
+      const [state, edit, voice, music] = await Promise.all([
         read('/api/state', studioRenderStateSchema),
         read('/api/edit/state', studioEditStateSchema),
+        optional('/api/voice/state', studioVoiceStateSchema),
+        optional('/api/music/state', studioMusicStateSchema),
       ]);
-      return capabilitiesSchema.parse({ state, edit });
+      return capabilitiesSchema.parse({ state, edit, voice, music });
     },
-    async submit(request, title) {
-      const res = await post('/api/jobs', { ...request, title }, submitTimeout);
+    async submit({ target, kind, params }, title) {
+      if (target === 'llm') throw new Error('an LLM request does not go to Studio');
+      const res =
+        target === undefined
+          ? await post('/api/jobs', { kind, params, title }, submitTimeout)
+          : await post(takeRoutes[target], { ...params, title }, submitTimeout);
       return res.ok ? { ok: true, id: z.looseObject({ id: z.string() }).parse(await res.json()).id } : refused(res);
     },
     jobs: () => read('/api/jobs', listedSchema),
@@ -82,6 +107,11 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
     async cancel(id) {
       const res = await post(`/api/jobs/${encodeURIComponent(id)}/cancel`, {});
       return res.ok ? { ok: true } : refused(res);
+    },
+    async file(path) {
+      const res = await call(`/files/${path.split('/').map(encodeURIComponent).join('/')}`);
+      if (!res.ok) throw new Error(`Studio answered ${res.status} for /files/${path}`);
+      return { type: res.headers.get('content-type') ?? 'application/octet-stream', data: await res.arrayBuffer() };
     },
   };
 }

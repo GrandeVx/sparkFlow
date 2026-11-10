@@ -19,6 +19,25 @@ describe('studio client', () => {
     expect(await calls[0]?.json()).toEqual({ kind: 'scout', params: {}, title: 'Fox · sf-1' });
   });
 
+  it('posts a voice or music take to its own route, with the params as the body', async () => {
+    const { client, calls } = stub(() => Response.json({ id: '1110-120000-abcdef', kind: 'voice', status: 'queued' }));
+    const request = { kind: 'voice', target: 'voice' as const, params: { text: 'Hi.', seed: 7 } };
+    expect(await client.submit(request, 'Speech · sf-1')).toEqual({ ok: true, id: '1110-120000-abcdef' });
+    expect(calls[0]?.url).toBe('http://studio.test/api/voice/takes');
+    expect(await calls[0]?.json()).toEqual({ text: 'Hi.', seed: 7, title: 'Speech · sf-1' });
+    await client.submit({ kind: 'music', target: 'music', params: { caption: 'jazz' } }, 't');
+    expect(calls[1]?.url).toBe('http://studio.test/api/music/takes');
+  });
+
+  it("reads Studio's own error body", async () => {
+    const { client } = stub(() => Response.json({ error: "cloning a voice needs the speaker's consent" }, { status: 400 }));
+    expect(await client.submit({ kind: 'voice', target: 'voice', params: {} }, 't')).toEqual({
+      ok: false,
+      status: 400,
+      error: "cloning a voice needs the speaker's consent",
+    });
+  });
+
   it("turns Studio's refusals, plain or 422, into text", async () => {
     const plain = stub(() => Response.json({ detail: 'a prompt is needed' }, { status: 400 }));
     expect(await plain.client.submit({ kind: 'scout', params: {} }, 't')).toEqual({ ok: false, status: 400, error: 'a prompt is needed' });

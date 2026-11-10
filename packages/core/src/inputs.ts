@@ -21,33 +21,39 @@ export function nodeOutput(node: FlowNode): Asset[] {
 
 export type ResolvedInputs = Record<string, Asset[]>;
 export type InputProblem = { port: string; node: string; reason: string };
+// One incoming edge and what its upstream node gives that the port takes.
+export type ResolvedEdge = { id: string; port: string; from: FlowNode; assets: Asset[] };
+export type Resolved = { inputs: ResolvedInputs; edges: ResolvedEdge[]; problems: InputProblem[] };
 
-// For each input port of `nodeId`, the outputs of the nodes connected to it, in edge order.
-export function resolveInputs(flow: Flow, nodeId: string): { inputs: ResolvedInputs; problems: InputProblem[] } {
+const nothingYet = (one: FlowNode) =>
+  one.type === 'text'
+    ? `${one.name} is empty`
+    : one.type === 'upload'
+      ? `${one.name} has no file yet`
+      : `${one.name} has no generation yet`;
+
+// For each input port of `nodeId`, the outputs of the nodes connected to it, in edge order; and the same per edge.
+export function resolveInputs(flow: Flow, nodeId: string): Resolved {
   const node = flow.nodes.find((one) => one.id === nodeId);
-  if (node === undefined) return { inputs: {}, problems: [{ port: '', node: nodeId, reason: 'No such node' }] };
-  const results = nodeType(node.type).inputs.map((port) => {
-    const upstream = flow.edges
+  if (node === undefined) return { inputs: {}, edges: [], problems: [{ port: '', node: nodeId, reason: 'No such node' }] };
+  const ports = nodeType(node.type).inputs;
+  const edges = ports.flatMap((port) =>
+    flow.edges
       .filter((edge) => edge.to.node === nodeId && edge.to.port === port.id)
-      .map((edge) => flow.nodes.find((one) => one.id === edge.from.node))
-      .filter((one) => one !== undefined);
-    const found = upstream.map((one) => ({ one, assets: nodeOutput(one).filter((asset) => asset.type === port.type) }));
-    const problems = found
-      .filter(({ assets }) => assets.length === 0)
-      .map(({ one }) => ({
-        port: port.id,
-        node: one.id,
-        reason:
-          one.type === 'text'
-            ? `${one.name} is empty`
-            : one.type === 'upload'
-              ? `${one.name} has no file yet`
-              : `${one.name} has no generation yet`,
-      }));
-    return { port: port.id, assets: found.flatMap(({ assets }) => assets), problems };
-  });
+      .flatMap((edge) => {
+        const from = flow.nodes.find((one) => one.id === edge.from.node);
+        return from === undefined
+          ? []
+          : [{ id: edge.id, port: port.id, from, assets: nodeOutput(from).filter((asset) => asset.type === port.type) }];
+      }),
+  );
   return {
-    inputs: Object.fromEntries(results.map(({ port, assets }) => [port, assets])),
-    problems: results.flatMap(({ problems }) => problems),
+    inputs: Object.fromEntries(
+      ports.map((port) => [port.id, edges.filter((edge) => edge.port === port.id).flatMap((edge) => edge.assets)]),
+    ),
+    edges,
+    problems: edges
+      .filter((edge) => edge.assets.length === 0)
+      .map((edge) => ({ port: edge.port, node: edge.from.id, reason: nothingYet(edge.from) })),
   };
 }

@@ -17,6 +17,25 @@ beforeEach(async () => {
 });
 
 describe('flow store', () => {
+  it("keeps the runner's chain on a client save, and the selection of its nodes while it runs", async () => {
+    const store = createFlowStore(dataDir);
+    const { id } = await store.create('Chain');
+    const chain: NonNullable<Flow['chain']> = {
+      id: 'c1',
+      from: 'a',
+      status: 'running',
+      startedAt: '2026-11-10T10:00:00.000Z',
+      steps: [{ node: 'a', state: 'running' }],
+    };
+    const takes = [okGeneration('g1', [{ type: 'image', path: 'a.png' }])];
+    const stored = await store.update(id, () => ({ ...makeFlow([node('a', 'image', { generations: takes }), node('b', 'image')], [], id), chain }));
+    if (stored === null) throw new Error('no flow');
+    const nodes = stored.nodes.map((one) => ({ ...one, selected: 'g1', name: 'renamed' }));
+    const saved = await store.replace(id, { ...stored, nodes, chain: undefined });
+    expect(saved.ok && saved.flow.chain).toEqual(chain);
+    expect(saved.ok && saved.flow.nodes.map((one) => [one.name, one.selected])).toEqual([['renamed', undefined], ['renamed', 'g1']]);
+  });
+
   it('never maps an unsafe id to a file', async () => {
     const outside = path.join(dataDir, 'secret.json');
     await fs.writeFile(outside, '{}');

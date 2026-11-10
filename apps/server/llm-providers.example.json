@@ -1,0 +1,9 @@
+[
+  {
+    "id": "qwen38",
+    "label": "Qwen3.8 Flash Next",
+    "baseUrl": "http://127.0.0.1:8888",
+    "model": "qwen3.8-flash-next",
+    "vision": true
+  }
+]

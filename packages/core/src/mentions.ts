@@ -1,0 +1,85 @@
+import type { Flow, FlowNode } from './flow';
+import { resolveInputs, type InputProblem, type ResolvedEdge, type ResolvedInputs } from './inputs';
+import { promptPort, type NodeType } from './nodes';
+
+// A prompt refers to an incoming edge as `{{edge:<edgeId>}}`.
+const mentionPattern = /\{\{edge:([A-Za-z0-9_-]{1,64})\}\}/g;
+export const mentionToken = (edgeId: string) => `{{edge:${edgeId}}}`;
+
+// How Studio's models are told about the media of a port, numbered from 1 in edge order, where they have a name.
+// A video's references (app/server.py references() and compose_references()): `<Picture N>` for the reference
+// pictures, `<Video N>` for the reference videos and `<Audio N>` for the sounds, where with `reference_video_sound`
+// each reference video's own sound is a reference too and is numbered first (<Audio 1> is <Video 1>'s sound), then the
+// audio clips. An edit (app/picture_edit.py): the model knows its pictures as image 1 (the edited one), image 2, ...
+// Any other port's media are called by the upstream node's name.
+type Namer = (index: number, edges: readonly ResolvedEdge[], node: FlowNode) => string;
+const namers: Partial<Record<NodeType, Record<string, Namer>>> = {
+  video: {
+    refs: (i) => `<Picture ${i}>`,
+    refVideos: (i) => `<Video ${i}>`,
+    refAudios: (i, edges, node) => {
+      const videos = edges.filter((edge) => edge.port === 'refVideos').flatMap((edge) => edge.assets).length;
+      return `<Audio ${i + (node.params['reference_video_sound'] === true ? videos : 0)}>`;
+    },
+  },
+  image: { images: (i) => `image ${i}` },
+};
+
+// What a mention of `edge` reads as in the prompt.
+function mentionText(edge: ResolvedEdge, edges: readonly ResolvedEdge[], node: FlowNode): string {
+  const texts = edge.assets.flatMap((asset) => (asset.type === 'text' ? [asset.text.trim()] : []));
+  if (texts.length > 0) return texts.join('\n\n');
+  const namer = namers[node.type]?.[edge.port];
+  if (namer === undefined) return edge.from.name;
+  const before = edges
+    .slice(0, edges.indexOf(edge))
+    .filter((one) => one.port === edge.port)
+    .flatMap((one) => one.assets).length;
+  return edge.assets.map((_, i) => namer(before + i + 1, edges, node)).join(' and ') || edge.from.name;
+}
+
+export type Mentions = { prompt: string; mentioned: string[]; problems: InputProblem[] };
+
+// The node's prompt with each mention written out: a text input as its text, a picture, video or sound as the name
+// Studio gives it (see namers) or its node's name. A mention of an edge the node no longer has is a problem.
+export function resolveMentions(node: FlowNode, edges: readonly ResolvedEdge[]): Mentions {
+  const mentioned = new Set<string>();
+  const dangling = new Set<string>();
+  const prompt = node.prompt.replace(mentionPattern, (token, id: string) => {
+    const edge = edges.find((one) => one.id === id);
+    if (edge === undefined) {
+      dangling.add(id);
+      return token;
+    }
+    mentioned.add(id);
+    return mentionText(edge, edges, node);
+  });
+  return {
+    prompt,
+    mentioned: [...mentioned],
+    problems: [...dangling].map(() => ({
+      port: promptPort[node.type] ?? '',
+      node: node.id,
+      reason: `${node.name}'s prompt mentions a connection that no longer exists`,
+    })),
+  };
+}
+
+// What a run of `nodeId` is built from: the node with its mentions written out, and its inputs, where text that the
+// prompt mentions is not also put before it.
+export function runInputs(
+  flow: Flow,
+  nodeId: string,
+): { node: FlowNode | undefined; inputs: ResolvedInputs; problems: InputProblem[] } {
+  const node = flow.nodes.find((one) => one.id === nodeId);
+  const resolved = resolveInputs(flow, nodeId);
+  if (node === undefined) return { node, inputs: resolved.inputs, problems: resolved.problems };
+  const mentions = resolveMentions(node, resolved.edges);
+  const port = promptPort[node.type];
+  const unmentioned = resolved.edges.filter((edge) => edge.port === port && !mentions.mentioned.includes(edge.id));
+  return {
+    node: { ...node, prompt: mentions.prompt },
+    inputs: port === undefined ? resolved.inputs : { ...resolved.inputs, [port]: unmentioned.flatMap((edge) => edge.assets) },
+    problems: [...resolved.problems, ...mentions.problems],
+  };
+}

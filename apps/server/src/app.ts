@@ -4,6 +4,8 @@ import { flowRoutes } from './flows/routes';
 import type { FlowStore } from './flows/store';
 import { requestGuard } from './guard';
 import { health } from './health';
+import type { LlmClient } from './llm/client';
+import { llmRoutes } from './llm/routes';
 import { studioProxy } from './proxy';
 import type { Runner } from './runner/runner';
 
@@ -13,13 +15,15 @@ type AppOptions = {
   fetch?: typeof fetch;
   // Flow storage and the runner; left out by tests of the proxy alone.
   flows?: { store: FlowStore; runner: Runner };
+  llm?: LlmClient;
 };
 
-export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows }: AppOptions): Hono {
+export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, llm }: AppOptions): Hono {
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
   if (flows) app.route('/app-api/flows', flowRoutes(flows.store, flows.runner));
+  if (llm) app.route('/app-api/llm', llmRoutes(llm));
 
   const forward = studioProxy(studioUrl, fetchFn);
   for (const route of studioRoutes) {

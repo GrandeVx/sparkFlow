@@ -7,6 +7,9 @@ import { UploadNode } from './UploadNode';
 export const nodeComponents = {
   image: GenerateNode,
   video: GenerateNode,
+  tts: GenerateNode,
+  music: GenerateNode,
+  llm: GenerateNode,
   text: TextNode,
   upload: UploadNode,
 } satisfies Record<NodeType, NodeTypes[string]>;

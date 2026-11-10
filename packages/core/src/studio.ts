@@ -56,11 +56,59 @@ export const studioEditStateSchema = z.looseObject({
   base: z.boolean().default(false),
 });
 
-export const capabilitiesSchema = z.object({ state: studioRenderStateSchema, edit: studioEditStateSchema });
+// A numeric setting's [lowest, highest].
+const rangeSchema = z.tuple([z.number(), z.number()]);
+const samplingSchema = { defaults: z.record(z.string(), z.number()), ranges: z.record(z.string(), rangeSchema) };
+
+// `GET /api/voice/state` (app/voice.py state()): Fish Audio Drama 3, its sampling settings and limits.
+export const studioVoiceStateSchema = z.looseObject({
+  available: z.boolean(),
+  why: z.string(),
+  label: z.string(),
+  ...samplingSchema,
+  text_limit: limitSchema,
+  // The length of a reference clip to clone a voice from, in seconds.
+  reference_seconds: rangeSchema,
+});
+export type StudioVoiceState = z.infer<typeof studioVoiceStateSchema>;
+
+// One song engine in `GET /api/music/state` (app/music.py engine_state()). YuE2 has no sampling settings.
+export const studioMusicEngineSchema = z.looseObject({
+  available: z.boolean(),
+  why: z.string(),
+  ...samplingSchema,
+  seconds: rangeSchema,
+  caption_limit: limitSchema,
+  lyrics_limit: limitSchema,
+});
+// `GET /api/music/state` (app/music.py state()): `engine` is the one a song that names none gets.
+export const studioMusicStateSchema = z.looseObject({
+  engine: z.string(),
+  engine_names: z.record(z.string(), z.string()),
+  engines: z.record(z.string(), studioMusicEngineSchema),
+});
+export type StudioMusicState = z.infer<typeof studioMusicStateSchema>;
+
+// `voice` and `music` are read only where they are used; absent, those nodes do not run.
+export const capabilitiesSchema = z.object({
+  state: studioRenderStateSchema,
+  edit: studioEditStateSchema,
+  voice: studioVoiceStateSchema.optional(),
+  music: studioMusicStateSchema.optional(),
+});
 export type Capabilities = z.infer<typeof capabilitiesSchema>;
 
-// The body of `POST /api/jobs`, as we send it and record it.
-export const studioRequestSchema = z.object({ kind: z.string().min(1), params: z.record(z.string(), z.json()) });
+// Where a request goes. Absent: Studio's queue, `POST /api/jobs` with `{ kind, params, title }`. `voice` and `music`:
+// `POST /api/voice/takes` and `POST /api/music/takes`, with the params and the title as the body (app/voice.py and
+// app/music.py render()); Studio queues them as jobs of that kind. `llm`: the configured LLM provider, not Studio.
+export const requestTargets = ['voice', 'music', 'llm'] as const;
+
+// A request as we send it and record it.
+export const studioRequestSchema = z.object({
+  kind: z.string().min(1),
+  params: z.record(z.string(), z.json()),
+  target: z.enum(requestTargets).optional(),
+});
 export type StudioRequest = z.infer<typeof studioRequestSchema>;
 
 // `GET /api/jobs/:id` as the browser reads it while a node runs (app/server.py public()). `preview` is the newest

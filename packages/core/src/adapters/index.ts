@@ -3,13 +3,21 @@ import type { ResolvedInputs } from '../inputs';
 import type { NodeType } from '../nodes';
 import type { Capabilities } from '../studio';
 import { imageAdapter } from './image';
+import { musicAdapter } from './music';
 import type { Adapter, Built } from './shared';
+import { ttsAdapter } from './tts';
 import { videoAdapter } from './video';
 
+export { buildLlmRequest } from './llm';
 export type { Adapter, Built } from './shared';
 
-// Node types that run a Studio job. Text and Upload nodes only give what they hold.
-export const adapters: Partial<Record<NodeType, Adapter>> = { image: imageAdapter, video: videoAdapter };
+// Node types that run a Studio job. Text and Upload nodes only give what they hold; an LLM node runs buildLlmRequest.
+export const adapters: Partial<Record<NodeType, Adapter>> = {
+  image: imageAdapter,
+  video: videoAdapter,
+  tts: ttsAdapter,
+  music: musicAdapter,
+};
 
 export function buildRequest(node: FlowNode, inputs: ResolvedInputs, caps: Capabilities): Built {
   const adapter = adapters[node.type];

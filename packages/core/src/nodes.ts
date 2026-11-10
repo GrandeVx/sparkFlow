@@ -36,6 +36,30 @@ export const nodeTypes = {
     ],
     outputs: ['video'],
   },
+  tts: {
+    inputs: [
+      { id: 'text', label: 'Text', type: 'text' },
+      // A voice to clone: Studio needs the speaker's consent for it.
+      { id: 'voice', label: 'Voice', type: 'audio' },
+    ],
+    outputs: ['audio'],
+  },
+  music: {
+    inputs: [
+      // The style of the song.
+      { id: 'caption', label: 'Style', type: 'text' },
+      { id: 'lyrics', label: 'Lyrics', type: 'text' },
+    ],
+    outputs: ['audio'],
+  },
+  llm: {
+    inputs: [
+      { id: 'prompt', label: 'Prompt', type: 'text' },
+      { id: 'context', label: 'Context', type: 'text', multi: true },
+      { id: 'images', label: 'Images', type: 'image', multi: true },
+    ],
+    outputs: ['text'],
+  },
   text: { inputs: [], outputs: ['text'] },
   upload: { inputs: [], outputs: ['image', 'video', 'audio'] },
 } as const satisfies Record<string, NodeTypeDef>;
@@ -46,6 +70,15 @@ export const nodeTypeIds = Object.keys(nodeTypes) as [NodeType, ...NodeType[]];
 export function nodeType(type: NodeType): NodeTypeDef {
   return nodeTypes[type];
 }
+
+// The port whose text goes before a node's own prompt, and whose mentioned edges are written into it instead.
+export const promptPort: Partial<Record<NodeType, string>> = {
+  image: 'prompt',
+  video: 'prompt',
+  tts: 'text',
+  music: 'caption',
+  llm: 'prompt',
+};
 
 export function inputPort(type: NodeType, port: string): PortDef | undefined {
   return nodeType(type).inputs.find((input) => input.id === port);

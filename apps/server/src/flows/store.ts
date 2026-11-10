@@ -2,6 +2,7 @@ import { flowSchema, idSchema, type Flow, type FlowNode, type MediaAsset } from 
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { inFlight } from '../runner/results';
 
 export type FlowSummary = { id: string; name: string; updatedAt: string; cover: MediaAsset | null };
 // `dropped`: stored nodes with a job in flight that the write removed, whose Studio jobs should be cancelled.
@@ -14,7 +15,7 @@ export type FlowStore = {
   list(): Promise<FlowSummary[]>;
   get(id: string): Promise<Flow | null>;
   create(name: string): Promise<Flow>;
-  // A client save.
+  // A client save. It cannot remove a generation; the generation delete route does, as a runner-side write.
   replace(id: string, flow: Flow): Promise<Replaced>;
   // A runner write.
   update(id: string, change: (flow: Flow) => Flow): Promise<Flow | null>;
@@ -23,7 +24,6 @@ export type FlowStore = {
 
 const now = () => new Date().toISOString();
 const isMissing = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
-const inFlight = (node: FlowNode) => node.pendingJob !== undefined || node.submitting !== undefined;
 
 // The newest generated picture or clip, else an uploaded one.
 function coverOf(flow: Flow): MediaAsset | null {
@@ -40,8 +40,9 @@ function coverOf(flow: Flow): MediaAsset | null {
 
 // The server is the only writer of flow files, and every write to one flow runs under that flow's lock, so writes
 // never interleave. Two writers share a flow and own different fields: the runner owns each node's `generations`,
-// `pendingJob` and `submitting` (and the flow's `studioVersion`), the client everything else. A client save keeps
-// the stored runner fields of each node it keeps with the same type, whatever it sent, so it can neither drop a
+// `pendingJob` and `submitting` (and the flow's `studioVersion` and `chain`), the client everything else, except
+// that while a chain runs the `selected` of its nodes is the runner's: it clears it so each step gives its new take.
+// A client save keeps the stored runner fields of each node it keeps with the same type, whatever it sent, so it can neither drop a
 // generation the runner just added nor bring back a cleared `pendingJob`. Runner writes leave `rev` alone, so they
 // never make a client save stale; `rev` guards one client against another (two tabs): an older rev is a conflict.
 function keepRunnerFields(incoming: Flow, stored: Flow): { flow: Flow; dropped: FlowNode[] } {
@@ -51,13 +52,21 @@ function keepRunnerFields(incoming: Flow, stored: Flow): { flow: Flow; dropped: 
     return old?.type === node.type ? old : undefined;
   };
   const keptIds = new Set(incoming.nodes.flatMap((node) => (kept(node) ? [node.id] : [])));
+  const chained = new Set(stored.chain?.status === 'running' ? stored.chain.steps.map((step) => step.node) : []);
   return {
     flow: {
       ...incoming,
       studioVersion: stored.studioVersion,
+      chain: stored.chain,
       nodes: incoming.nodes.map((node) => {
         const old = kept(node);
-        return { ...node, generations: old?.generations ?? [], pendingJob: old?.pendingJob, submitting: old?.submitting };
+        return {
+          ...node,
+          ...(old !== undefined && chained.has(node.id) ? { selected: old.selected } : {}),
+          generations: old?.generations ?? [],
+          pendingJob: old?.pendingJob,
+          submitting: old?.submitting,
+        };
       }),
     },
     dropped: stored.nodes.filter((node) => inFlight(node) && !keptIds.has(node.id)),

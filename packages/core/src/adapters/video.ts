@@ -46,6 +46,8 @@ export const videoAdapter: Adapter = (node, inputs, caps) => {
       ...(last === undefined ? {} : { last_image: last }),
       ...(references.length > 0 ? { references } : {}),
       ...(videos.length > 0 ? { reference_videos: videos } : {}),
+      // The videos' own sound is a reference too, numbered before the audio clips (see mentions.ts).
+      ...(videos.length > 0 && node.params['reference_video_sound'] === true ? { reference_video_sound: true } : {}),
       ...(audios.length > 0 ? { reference_audios: audios } : {}),
     },
   }));
