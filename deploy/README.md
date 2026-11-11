@@ -14,11 +14,12 @@ scp /tmp/spark-flow.tar.gz gx10-spark:/tmp/
 On the Spark:
 
 ```sh
-# 1. Node.js 24 (NodeSource) and pnpm through corepack
-curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
-sudo apt-get install -y nodejs
-node --version                       # v24.x; the unit runs /usr/bin/node
-sudo corepack enable                 # pnpm at the version in package.json
+# 1. Node.js 24 from the official tarball (linux-arm64), unpacked to /opt/node, linked into /usr/local/bin;
+#    pnpm through corepack
+sudo ln -sf /opt/node/bin/node /usr/local/bin/node
+sudo ln -sf /opt/node/bin/corepack /usr/local/bin/corepack
+node --version                                            # v24.x; the unit runs /usr/local/bin/node
+sudo corepack enable --install-directory /usr/local/bin   # pnpm at the version in package.json
 
 # 2. Code and data folders
 sudo mkdir -p /opt/ai/spark-flow /srv/ai/spark-flow/data
@@ -30,17 +31,26 @@ cd /opt/ai/spark-flow
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile
 pnpm --filter @spark-flow/web build  # writes apps/web/dist
 
-# 4. Environment: set HOST to `tailscale ip -4`, and ALLOWED_HOSTS to every name the browser uses
-#    (`tailscale status --self --json | jq -r .Self.DNSName` gives the ts.net name, without its final dot)
+# 4. Environment: set HOST to `tailscale ip -4`, and ALLOWED_HOSTS to every name the browser uses. Recommended: the
+#    full ts.net name (`tailscale status --self --json | jq -r .Self.DNSName`, without its final dot) and the IP.
+#    The short name gx10-spark is convenient but relies on Tailscale DNS on each client: your choice.
+#    Who may reach port 7880 at all (the owner's devices only) is set in the Tailscale ACL, not here.
 sudo install -m 0644 -o root -g root deploy/spark-flow.env.example /etc/spark-flow.env
 sudo nano /etc/spark-flow.env
 
-# 5. The LLM's Start and Stop (skip to leave them out: then remove `start`, `stop` and `startTimeoutSec` from
-#    deploy/llm-providers.spark.json)
+# 5. The LLM's Start and Stop (skip to leave them out: then remove `start`, `stop`, `startTimeoutSec` and `unit` from
+#    deploy/llm-providers.spark.json). Start is `systemctl restart` of the supervisor: a oneshot with
+#    RemainAfterExit=yes and a no-op ExecStop stays "active" after a stop, so `start` would do nothing. Stop is a
+#    root oneshot unit running stop.sh, so no script runs inside Spark Flow's service. Check the comment in
+#    qwen38-flash-stop.service about Environment= lines first.
+#    ascentgx10 is in the docker group, which is already root-equivalent here: the sudoers rule only keeps the
+#    service from widening that.
+sudo install -m 0644 -o root -g root deploy/qwen38-flash-stop.service /etc/systemd/system/qwen38-flash-stop.service
+sudo systemctl daemon-reload
 sudo install -m 0440 -o root -g root deploy/spark-flow.sudoers /etc/sudoers.d/spark-flow
 sudo visudo -c
 sudo -u ascentgx10 sudo -n -l /usr/bin/systemctl restart qwen38-flash-supervisor.service   # prints it: allowed
-sudo -u ascentgx10 sudo -n -l /opt/ai/qwen38-flash-next-tensorfold-v1/stop.sh              # prints it: allowed
+sudo -u ascentgx10 sudo -n -l /usr/bin/systemctl start qwen38-flash-stop.service           # prints it: allowed
 
 # 6. The service
 sudo install -m 0644 -o root -g root deploy/spark-flow.service /etc/systemd/system/spark-flow.service
@@ -55,6 +65,7 @@ systemctl status spark-flow --no-pager
 journalctl -u spark-flow -n 50 --no-pager                 # "spark-flow server on http://<HOST>:7880 ... serving ..."
 curl -s http://gx10-spark:7880/health                      # {"version":"0.0.0","studio":{"reachable":true,...}}
 curl -s http://gx10-spark:7880/app-api/llm/providers       # qwen38 with "service":{"state":...}
+systemctl show -p ActiveState --value qwen38-flash-supervisor.service   # what the server reads for its state
 curl -sI http://gx10-spark:7880/flows | head -1            # HTTP/1.1 200 OK (the app's page)
 ```
 
@@ -86,6 +97,6 @@ To remove the service entirely (Studio and the LLM are untouched; data stays in 
 
 ```sh
 sudo systemctl disable --now spark-flow
-sudo rm /etc/systemd/system/spark-flow.service /etc/spark-flow.env /etc/sudoers.d/spark-flow
+sudo rm /etc/systemd/system/spark-flow.service /etc/systemd/system/qwen38-flash-stop.service /etc/spark-flow.env /etc/sudoers.d/spark-flow
 sudo systemctl daemon-reload
 ```

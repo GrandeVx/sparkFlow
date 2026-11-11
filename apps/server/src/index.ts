@@ -21,7 +21,8 @@ function start() {
   const store = createFlowStore(config.dataDir);
   const studio = studioClient(config.studioUrl, fetch);
   const llm = llmClient(loadProviders(config.llmProvidersFile), fetch, studio.file);
-  const runner = createRunner({ store, studio, llm, signal: shutdown.signal });
+  // The runner gives Studio no work while an LLM loads; the services ask the runner what it has in Studio.
+  const runner = createRunner({ store, studio, llm, signal: shutdown.signal, studioBlocked: () => services.loading() });
   const services = llmServices({ providers: llm.providers, reachable: llm.reachable, studio, runs: runner, run: runCommand });
   const app = createApp({ ...config, flows: { store, runner }, llm, llmServices: services });
   return { config, app, runner };

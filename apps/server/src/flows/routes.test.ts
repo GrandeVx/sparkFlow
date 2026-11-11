@@ -16,6 +16,7 @@ const runner: Runner = {
   release: vi.fn(async () => undefined),
   llmRuns: () => 0,
   cancelLlm: () => undefined,
+  studioActivity: async () => null,
 };
 const json = (method: string, body: unknown, headers: Record<string, string> = {}) => ({
   method,

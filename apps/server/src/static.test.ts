@@ -1,4 +1,7 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { serve } from '@hono/node-server';
+import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { get, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -15,7 +18,38 @@ beforeAll(async () => {
   await writeFile(path.join(webDir, 'assets', 'index-abc123.js'), 'console.info(1)');
   await writeFile(path.join(webDir, 'icon.svg'), '<svg/>');
   await writeFile(path.join(base, 'secret.txt'), 'secret');
+  await mkdir(path.join(base, 'outside'));
+  await writeFile(path.join(base, 'outside', 'x.js'), 'secret');
+  await writeFile(path.join(webDir, '.env'), 'secret');
+  await mkdir(path.join(webDir, '.git'));
+  await writeFile(path.join(webDir, '.git', 'config'), 'secret');
+  await symlink(path.join(base, 'secret.txt'), path.join(webDir, 'link.txt'));
+  await symlink(path.join(base, 'outside'), path.join(webDir, 'assets', 'linked'));
+  await symlink(path.join(webDir, 'icon.svg'), path.join(webDir, 'inner.svg'));
 });
+
+// A real socket, so the path reaches the server as it was sent: `app.request` resolves `..` before the app sees it.
+async function rawGets(paths: string[]): Promise<{ path: string; status: number; body: string }[]> {
+  const server = serve({ fetch: appOf().fetch, port: 0, hostname: '127.0.0.1' }) as Server;
+  await new Promise((done) => server.once('listening', done));
+  const { port } = server.address() as AddressInfo;
+  try {
+    return await Promise.all(
+      paths.map(
+        (raw) =>
+          new Promise<{ path: string; status: number; body: string }>((resolve, reject) => {
+            get({ host: '127.0.0.1', port, path: raw, headers: { host: 'localhost' } }, (res) => {
+              let body = '';
+              res.on('data', (chunk: Buffer) => (body += chunk.toString()));
+              res.on('end', () => resolve({ path: raw, status: res.statusCode ?? 0, body }));
+            }).on('error', reject);
+          }),
+      ),
+    );
+  } finally {
+    server.close();
+  }
+}
 
 const appOf = () =>
   createApp({ studioUrl: 'http://studio.test', allowedHosts: ['localhost', 'gx10-spark'], webDir, fetch: async () => Response.json({ ok: true }) });
@@ -62,12 +96,25 @@ describe('serving the web build', () => {
     expect(await (await app.request('/api/state')).json()).toEqual({ ok: true });
   });
 
-  it('reads nothing outside the build folder', async () => {
-    const app = appOf();
-    for (const route of ['/../secret.txt', '/%2e%2e/secret.txt', '/assets/..%2f..%2fsecret.txt', '/..%5csecret.txt', '//secret.txt']) {
-      const res = await app.request(route);
-      expect(await res.text(), route).not.toContain('secret');
-    }
+  it('reads nothing outside the build folder, nor a hidden file, nor through a symlink out of it, over a socket', async () => {
+    const answers = await rawGets([
+      '/../secret.txt',
+      '/assets/../../secret.txt',
+      '/%2e%2e/secret.txt',
+      '/assets/..%2f..%2fsecret.txt',
+      '/..%5csecret.txt',
+      '//secret.txt',
+      '/.env',
+      '/.git/config',
+      '/assets/.hidden/x',
+      '/link.txt',
+      '/assets/linked/x.js',
+    ]);
+    for (const { path: raw, body } of answers) expect(body, raw).not.toContain('secret');
+    const status = Object.fromEntries(answers.map((one) => [one.path, one.status]));
+    expect([status['/.env'], status['/.git/config'], status['/link.txt'], status['/assets/linked/x.js']]).toEqual([404, 404, 404, 404]);
+    // A symlink that stays inside is followed.
+    expect((await rawGets(['/inner.svg']))[0]).toMatchObject({ status: 200, body: '<svg/>' });
   });
 
   it('stays behind the request guard', async () => {

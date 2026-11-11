@@ -88,6 +88,28 @@ beforeEach(async () => {
 });
 
 describe('runner: a run', () => {
+  it('submits nothing to Studio while an LLM loads, and says which', async () => {
+    const loading = 'Qwen3.8 is loading into memory, so Studio cannot run now';
+    const runner = runnerOf({ studioBlocked: async () => loading });
+    expect(await runner.run(flowId, 'i')).toEqual({ status: 409, body: { error: loading } });
+    expect(studio.sent).toEqual([]);
+    expectIdle(await nodeOf());
+  });
+
+  it('tells what of ours is in Studio: a pending job or a submit', async () => {
+    const runner = runnerOf();
+    expect(await runner.studioActivity()).toBeNull();
+    await runner.run(flowId, 'i');
+    expect(await runner.studioActivity()).toBe('The flow "Test" has a run in Studio');
+    done('job-1');
+    await vi.waitFor(async () => expect(await runner.studioActivity()).toBeNull());
+    await store.update(flowId, (flow) => ({
+      ...flow,
+      nodes: flow.nodes.map((one) => ({ ...one, submitting: { token: 't', title: 'i · sf-t', request: scout, at: new Date().toISOString() } })),
+    }));
+    expect(await runner.studioActivity()).toBe('The flow "Test" has a run in Studio');
+  });
+
   it('marks the node, titles the job with a token, then records pendingJob and the generation', async () => {
     const seen: (FlowNode | undefined)[] = [];
     const submit = studio.client.submit;

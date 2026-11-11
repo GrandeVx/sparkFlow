@@ -12,13 +12,13 @@ describe('LLM service words', () => {
     expect(elapsed(since, at(-5))).toBe('0:00');
   });
 
-  it('offers Start when stopped or failed, Stop when starting or running, nothing while stopping', () => {
+  it('offers Start when stopped or failed, Stop when running, nothing while starting or stopping', () => {
     expect(serviceLine('Qwen', { state: 'stopped', since }, at(1))).toEqual({ text: 'Qwen is not running', action: 'start' });
     expect(serviceLine('Qwen', { state: 'failed', since, error: 'Qwen did not answer within 35 min' }, at(1))).toEqual({
       text: 'Qwen did not answer within 35 min',
       action: 'start',
     });
-    expect(serviceLine('Qwen', { state: 'starting', since }, at(65))).toEqual({ text: 'Starting Qwen · 1:05', action: 'stop' });
+    expect(serviceLine('Qwen', { state: 'starting', since }, at(65))).toEqual({ text: 'Starting Qwen · 1:05', action: null });
     expect(serviceLine('Qwen', { state: 'running', since }, at(1))).toEqual({ text: 'Qwen is running', action: 'stop' });
     expect(serviceLine('Qwen', { state: 'stopping', since }, at(1))).toEqual({ text: 'Stopping Qwen…', action: null });
     expect(serviceBadge({ state: 'starting', since }, at(65))).toBe('Starting · 1:05');

@@ -1,5 +1,6 @@
 import type { LlmProviderView } from '@spark-flow/core';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import type { LlmClient } from './client';
 import type { LlmServices } from './service';
@@ -14,7 +15,7 @@ export function llmRoutes(llm: LlmClient, services?: LlmServices): Hono {
     const views: LlmProviderView[] = await Promise.all(
       llm.providers.map(async (provider) => {
         const reachable = await llm.reachable(provider);
-        const service = services?.view(provider, reachable);
+        const service = await services?.view(provider, reachable);
         return {
           id: provider.id,
           label: provider.label,
@@ -29,12 +30,14 @@ export function llmRoutes(llm: LlmClient, services?: LlmServices): Hono {
   });
   if (services === undefined) return app;
 
-  // Only the provider's id comes from the request: what runs is the config file's command.
-  app.post('/providers/:id/start', async (c) => {
+  // Only the provider's id comes from the request: what runs is the config file's command. A body is at most a stop's
+  // `{ "force": true }`.
+  const small = bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: 'The body is too large' }, 413) });
+  app.post('/providers/:id/start', small, async (c) => {
     const { status, body } = await services.start(c.req.param('id'));
     return c.json(body, status);
   });
-  app.post('/providers/:id/stop', async (c) => {
+  app.post('/providers/:id/stop', small, async (c) => {
     const text = await c.req.text();
     const parsed = stopSchema.safeParse(text.trim() === '' ? {} : await Promise.resolve(text).then(JSON.parse).catch(() => null));
     if (!parsed.success) return c.json({ error: 'The body is { "force": true } or empty' }, 400);

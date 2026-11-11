@@ -1,5 +1,6 @@
-# Lets Spark Flow start and stop the Qwen3.8 service, and nothing else. The unit is a oneshot that stays "active"
-# after stop.sh removed its container (its ExecStop is a no-op), so starting it again takes `restart`, not `start`. Install as /etc/sudoers.d/spark-flow
-# (root:root, mode 0440). The "" after stop.sh allows it only without arguments; stop.sh and its folder must stay
-# owned by root and not writable by ascentgx10.
-ascentgx10 ALL=(root) NOPASSWD: /usr/bin/systemctl restart qwen38-flash-supervisor.service, /opt/ai/qwen38-flash-next-tensorfold-v1/stop.sh ""
+# Lets Spark Flow start and stop the Qwen3.8 service, and nothing else. Install as /etc/sudoers.d/spark-flow
+# (root:root, mode 0440). sudo matches the arguments exactly, so only these two commands run as root.
+# Start is `restart`: the supervisor is a oneshot with RemainAfterExit=yes whose ExecStop is a no-op, so after a stop
+# it is still "active" and `start` would do nothing. Stop is its own oneshot unit (qwen38-flash-stop.service).
+# ascentgx10 is in the docker group, which is already root-equivalent on this machine: this rule does not widen that.
+ascentgx10 ALL=(root) NOPASSWD: /usr/bin/systemctl restart qwen38-flash-supervisor.service, /usr/bin/systemctl start qwen38-flash-stop.service

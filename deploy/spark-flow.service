@@ -20,15 +20,18 @@ RestartPreventExitStatus=78
 # The server ends in-flight requests within 5 s of SIGTERM.
 TimeoutStopSec=15
 
-# Hardening that leaves sudo working: the LLM's Start and Stop run `sudo -n` (see spark-flow.sudoers), so
-# NoNewPrivileges= and every option that implies it for a non-root user (SystemCallFilter=, RestrictSUIDSGID=,
-# PrivateDevices=, ProtectKernel*=, LockPersonality=, MemoryDenyWriteExecute=, ...) are left out. Without LLM
-# commands in the providers file, they can be added.
-ProtectSystem=full
+# Hardening that leaves sudo working. The LLM's Start and Stop run `sudo -n /usr/bin/systemctl ...` (see
+# spark-flow.sudoers), so NoNewPrivileges= and every option that implies it for a non-root user (SystemCallFilter=,
+# RestrictSUIDSGID=, PrivateDevices=, ProtectKernel*=, LockPersonality=, MemoryDenyWriteExecute=, ...) are left out.
+# No script runs in this unit: systemctl only asks systemd, over its socket in /run, to start a unit.
+# ProtectSystem=strict makes everything read-only but the data folder and a private /tmp (tsx's cache). Assumed, and
+# to check once on the Spark with Start and Stop: sudo with a NOPASSWD rule writes nothing (no password, so no
+# timestamp under /run/sudo and no lecture file), it logs through the journal's socket (connecting to a socket works
+# on a read-only mount), and Ubuntu's sudoers has no `logfile`. If sudo fails, look for EROFS in the journal.
+ProtectSystem=strict
+ReadWritePaths=/srv/ai/spark-flow/data
 ProtectHome=read-only
 PrivateTmp=true
-ReadOnlyPaths=/opt/ai/spark-flow
-ReadWritePaths=/srv/ai/spark-flow/data
 UMask=0027
 
 [Install]

@@ -9,6 +9,7 @@ const commandSchema = z
 
 // An OpenAI-compatible chat server, from the server's config file. `vision`: it takes pictures in a message.
 // `start` and `stop`: how the server starts and stops the service, from the UI; without them it is only used.
+// `unit`: the systemd unit `start` runs, whose state the server reads (a unit still activating is still loading).
 export const llmProviderSchema = z
   .object({
     id: idSchema,
@@ -25,9 +26,14 @@ export const llmProviderSchema = z
     stop: commandSchema.optional(),
     // How long a start may take until the service answers.
     startTimeoutSec: z.number().int().min(10).max(4 * 3600).optional(),
+    unit: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9:_.@-]{0,200}\.service$/, 'a unit is a systemd service name, such as llm.service')
+      .optional(),
   })
   .refine((one) => (one.start === undefined) === (one.stop === undefined), 'start and stop come together')
-  .refine((one) => one.start !== undefined || one.startTimeoutSec === undefined, 'startTimeoutSec needs start');
+  .refine((one) => one.start !== undefined || one.startTimeoutSec === undefined, 'startTimeoutSec needs start')
+  .refine((one) => one.start !== undefined || one.unit === undefined, 'unit needs start');
 export type LlmProvider = z.infer<typeof llmProviderSchema>;
 export const llmProvidersSchema = z
   .array(llmProviderSchema)

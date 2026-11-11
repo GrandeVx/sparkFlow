@@ -100,6 +100,22 @@ beforeEach(async () => {
 afterEach(() => stopped.abort());
 
 describe('run from here', () => {
+  it('fails a Studio step while an LLM loads, and counts as our work in Studio while it runs', async () => {
+    let loading: string | null = null;
+    const runner = createRunner({ store, studio: studio.client, pollMs: 1, lookupForMs: 20, signal: stopped.signal, studioBlocked: async () => loading });
+    studio.hold('a');
+    await runner.runFrom(flowId, 't');
+    await vi.waitFor(async () => expect((await nodeOf('a'))?.pendingJob).toBeDefined());
+    expect(await runner.studioActivity()).toBe('The flow "Test" has a run in Studio');
+    loading = 'Qwen3.8 is loading into memory';
+    studio.release();
+    await ended();
+    expect(studio.sent().map((job) => job.node)).toEqual(['a']);
+    expect((await flowNow()).chain?.status).not.toBe('done');
+    expect(JSON.stringify((await flowNow()).chain)).toContain('Qwen3.8 is loading into memory');
+    expect(await runner.studioActivity()).toBeNull();
+  });
+
   it('passes a text node, then runs each node downstream in order on the fresh output of its upstream', async () => {
     expect(await runnerOf().runFrom(flowId, 't')).toEqual({ status: 202, body: { chain: expect.any(String), nodes: ['t', 'a', 'b', 'd'] } });
     await ended();

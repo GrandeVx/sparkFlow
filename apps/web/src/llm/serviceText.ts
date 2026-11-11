@@ -8,11 +8,12 @@ export function elapsed(since: string, now: number): string {
   return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
-// The service in a sentence, and what can be done with it now.
+// The service in a sentence, and what can be done with it now. A loading one is not stopped: the server refuses it
+// while systemd still starts the unit.
 export function serviceLine(label: string, { state, since, error }: LlmService, now: number) {
   switch (state) {
     case 'starting':
-      return { text: `Starting ${label} · ${elapsed(since, now)}`, action: 'stop' as const };
+      return { text: `Starting ${label} · ${elapsed(since, now)}`, action: null };
     case 'running':
       return { text: `${label} is running`, action: 'stop' as const };
     case 'stopping':

@@ -7,20 +7,53 @@ export type CommandRunner = (argv: readonly string[], timeoutMs: number, signal:
 
 // What a command prints is kept for our log, its last 16 KB.
 const keep = 16 * 1024;
+// A command gets a fixed environment and folder, never the server's (which holds its config).
+const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8' };
 
-export const runCommand: CommandRunner = (argv, timeoutMs, signal) =>
-  new Promise((resolve, reject) => {
-    const [program, ...args] = argv;
-    if (program === undefined) return reject(new Error('An empty command'));
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const child = spawn(program, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'], signal: AbortSignal.any([signal, timeout]) });
-    let output = '';
-    const take = (chunk: Buffer) => (output = (output + chunk.toString('utf8')).slice(-keep));
-    child.stdout.on('data', take);
-    child.stderr.on('data', take);
-    child.on('error', (error) => {
-      // A kill by the signal also reports an AbortError; the close that follows reports the end.
-      if (error.name !== 'AbortError') reject(error);
+// Settles when the command itself exits, not when everything holding its output does (a background child may keep
+// it open for long). A kill is SIGTERM, then SIGKILL `killAfterMs` later if it is still there.
+export function commandRunner(killAfterMs = 10_000): CommandRunner {
+  return (argv, timeoutMs, signal) =>
+    new Promise((resolve, reject) => {
+      const [program, ...args] = argv;
+      if (program === undefined) return reject(new Error('An empty command'));
+      const child = spawn(program, args, { shell: false, cwd: '/', env, stdio: ['ignore', 'pipe', 'pipe'] });
+      let output = '';
+      let timedOut = false;
+      let escalate: ReturnType<typeof setTimeout> | undefined;
+      const take = (chunk: Buffer) => (output = (output + chunk.toString('utf8')).slice(-keep));
+      child.stdout.on('data', take);
+      child.stderr.on('data', take);
+      const kill = () => {
+        if (child.exitCode !== null || child.signalCode !== null || escalate !== undefined) return;
+        child.kill('SIGTERM');
+        escalate = setTimeout(() => child.kill('SIGKILL'), killAfterMs);
+      };
+      const timer = setTimeout(() => {
+        timedOut = true;
+        kill();
+      }, timeoutMs);
+      signal.addEventListener('abort', kill, { once: true });
+      if (signal.aborted) kill();
+      const done = () => {
+        clearTimeout(timer);
+        clearTimeout(escalate);
+        signal.removeEventListener('abort', kill);
+      };
+      child.on('error', (error) => {
+        done();
+        reject(error);
+      });
+      child.on('exit', (code) => {
+        done();
+        // What it printed just before it exited is still on its way: read one turn more, then let go of the pipes.
+        setImmediate(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          resolve({ code, timedOut, output });
+        });
+      });
     });
-    child.on('close', (code) => resolve({ code, timedOut: timeout.aborted, output }));
-  });
+}
+
+export const runCommand = commandRunner();

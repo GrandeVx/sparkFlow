@@ -7,8 +7,10 @@ import type { CommandResult, CommandRunner } from './command';
 import type { LlmClient } from './client';
 import { llmServices } from './service';
 
-const startArgv = ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'start', 'qwen38-flash-supervisor.service'];
-const stopArgv = ['/usr/bin/sudo', '-n', '/opt/ai/qwen38/stop.sh'];
+const startArgv = ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'restart', 'qwen38-flash-supervisor.service'];
+const stopArgv = ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'start', 'qwen38-flash-stop.service'];
+const showArgv = ['/usr/bin/systemctl', 'show', '-p', 'ActiveState', '--value', 'qwen38-flash-supervisor.service'];
+// Without a unit: our command and the provider's answers are all there is.
 const qwen: LlmProvider = {
   id: 'qwen38',
   label: 'Qwen3.8',
@@ -19,6 +21,8 @@ const qwen: LlmProvider = {
   stop: stopArgv,
   startTimeoutSec: 600,
 };
+// With one: systemd says whether it is still loading.
+const unitQwen: LlmProvider = { ...qwen, unit: 'qwen38-flash-supervisor.service' };
 const plain: LlmProvider = { id: 'small', label: 'Small', baseUrl: 'http://small.test', model: 'small-1', vision: false };
 
 // A clock that moves only when the test moves it.
@@ -41,17 +45,29 @@ const settle = async () => {
   for (let i = 0; i < 10; i++) await tick();
 };
 
-// Commands that end when the test ends them; a kill (the signal) ends one with no exit code.
+// `systemctl show` answers at once with `unit` (or fails like a missing binary when it is null); every other command
+// ends when the test ends it, or when it is killed (then with no exit code).
 function fakeCommands() {
-  let calls: { argv: readonly string[]; timeoutMs: number; end: (result: CommandResult) => void }[] = [];
-  const run: CommandRunner = (argv, timeoutMs, signal) =>
-    new Promise((resolve) => {
-      calls = [...calls, { argv, timeoutMs, end: resolve }];
+  let calls: { argv: readonly string[]; timeoutMs: number; aborted: () => boolean; end: (result: CommandResult) => void }[] = [];
+  let shows = 0;
+  const state = { unit: 'active' as string | null };
+  const run: CommandRunner = async (argv, timeoutMs, signal) => {
+    if (argv[1] === 'show') {
+      shows += 1;
+      if (state.unit === null) throw Object.assign(new Error('spawn /usr/bin/systemctl ENOENT'), { code: 'ENOENT' });
+      expect(argv).toEqual(showArgv);
+      return { code: 0, timedOut: false, output: `${state.unit}\n` };
+    }
+    return new Promise((resolve) => {
+      calls = [...calls, { argv, timeoutMs, aborted: () => signal.aborted, end: resolve }];
       signal.addEventListener('abort', () => resolve({ code: null, timedOut: false, output: 'killed' }));
     });
+  };
   return {
     run,
+    state,
     calls: () => calls,
+    shows: () => shows,
     end: (i: number, code: number, timedOut = false) => calls[i]?.end({ code, timedOut, output: `exit ${code}` }),
   };
 }
@@ -62,6 +78,7 @@ let up: boolean;
 let jobs: { id: string; title: string; status: string }[];
 let released: number;
 let inFlight: number;
+let activity: string | null;
 let cancelled: string[];
 
 const studio: Pick<StudioClient, 'jobs' | 'releaseMemory'> = {
@@ -76,21 +93,32 @@ const make = (over: Partial<Parameters<typeof llmServices>[0]> = {}) =>
     providers: [qwen, plain],
     reachable: async () => up,
     studio,
-    runs: { llmRuns: () => inFlight, cancelLlm: (id) => (cancelled = [...cancelled, id]) },
+    runs: { llmRuns: () => inFlight, cancelLlm: (id) => (cancelled = [...cancelled, id]), studioActivity: async () => activity },
     run: commands.run,
     clock,
     pollMs: 5000,
     ...over,
   });
-const state = (services: ReturnType<typeof make>) => services.view(qwen, up)?.state;
+const withUnit = () => make({ providers: [unitQwen] });
+const state = async (services: ReturnType<typeof make>, provider = qwen) => (await services.view(provider, up))?.state;
+const argvs = () => commands.calls().map((call) => call.argv);
+// Lets the follower reach its deadline: ten minutes of polls.
+const pastTimeout = async () => {
+  for (let waited = 0; waited <= 600_000; waited += 5000) await clock.advance(5000);
+};
 
 beforeEach(() => {
   clock = fakeClock();
   commands = fakeCommands();
   up = false;
-  jobs = [{ id: 'old', title: 'Done take', status: 'done' }];
+  jobs = [
+    { id: 'old', title: 'Done take', status: 'done' },
+    { id: 'bad', title: 'Bad take', status: 'failed' },
+    { id: 'gone', title: 'Gone take', status: 'cancelled' },
+  ];
   released = 0;
   inFlight = 0;
+  activity = null;
   cancelled = [];
   vi.spyOn(console, 'info').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -100,99 +128,113 @@ afterEach(() => vi.restoreAllMocks());
 describe('LLM services', () => {
   it('has no service for a provider without commands, and refuses to start or stop it', async () => {
     const services = make();
-    expect(services.view(plain, true)).toBeUndefined();
+    expect(await services.view(plain, true)).toBeUndefined();
     expect((await services.start('small')).status).toBe(404);
     expect((await services.stop('small', true)).status).toBe(404);
     expect((await services.start('nope')).status).toBe(404);
-    expect(commands.calls()).toEqual([]);
+    expect(argvs()).toEqual([]);
+    // No unit: systemctl is never asked.
+    expect(await state(services)).toBe('stopped');
+    expect(commands.shows()).toBe(0);
   });
 
   it('starts: releases Studio memory, runs the command, is starting until it answers, then running', async () => {
     const services = make();
-    expect(state(services)).toBe('stopped');
-    const started = await services.start('qwen38');
-    expect(started.status).toBe(202);
+    expect((await services.start('qwen38')).status).toBe(202);
     expect(released).toBe(1);
     expect(commands.calls().map((call) => [call.argv, call.timeoutMs])).toEqual([[startArgv, 600_000]]);
-    expect(state(services)).toBe('starting');
+    expect(await state(services)).toBe('starting');
     // A second start while starting does nothing.
     expect((await services.start('qwen38')).status).toBe(202);
-    expect(commands.calls()).toHaveLength(1);
+    expect(argvs()).toHaveLength(1);
     expect(released).toBe(1);
     await clock.advance(5000);
-    expect(state(services)).toBe('starting');
+    expect(await state(services)).toBe('starting');
     up = true;
     await clock.advance(5000);
-    expect(services.view(qwen, true)).toEqual({ state: 'running', since: '2026-11-11T10:00:10.000Z' });
+    expect(await services.view(qwen, true)).toEqual({ state: 'running', since: '2026-11-11T10:00:10.000Z' });
     // The command ending later changes nothing.
     commands.end(0, 1);
-    await settle();
-    expect(state(services)).toBe('running');
+    await clock.advance(5000);
+    expect(await state(services)).toBe('running');
   });
 
-  it('refuses to start while Studio runs or queues a job, saying which, and runs nothing', async () => {
-    jobs = [
-      { id: 'a', title: 'Portrait · sf-ab12cd34', status: 'running' },
-      { id: 'b', title: 'Clip', status: 'queued' },
-    ];
-    const services = make();
-    const refused = await services.start('qwen38');
-    expect(refused).toEqual({
-      status: 409,
-      body: { error: 'Studio is running "Portrait" and has 1 queued ("Clip"): start the LLM once Studio is idle' },
-    });
+  it('refuses to start while Studio has any job not known to be over, saying which, and runs nothing', async () => {
+    for (const status of ['running', 'queued', 'preparing', '']) {
+      jobs = [{ id: 'a', title: 'Portrait · sf-ab12cd34', status }, { id: 'b', title: 'Old', status: 'done' }];
+      const refused = await make().start('qwen38');
+      expect(refused.status, status).toBe(409);
+      expect(refused.body, status).toEqual({
+        error: `Studio is busy with "Portrait" (${status || 'status unknown'}): start the LLM once Studio is idle`,
+      });
+    }
     expect(released).toBe(0);
-    expect(commands.calls()).toEqual([]);
-    expect(state(services)).toBe('stopped');
+    expect(argvs()).toEqual([]);
   });
 
-  it('refuses to start when Studio cannot be asked or its memory not released', async () => {
+  it('refuses to start while our runner has work in Studio, or Studio cannot be asked or its memory released', async () => {
+    activity = 'The flow "M2 check" has a run in Studio';
+    expect((await make().start('qwen38')).body).toEqual({ error: 'The flow "M2 check" has a run in Studio: start the LLM once it has finished' });
+    activity = null;
     const down = make({ studio: { ...studio, jobs: () => Promise.reject(new TypeError('fetch failed')) } });
     expect((await down.start('qwen38')).status).toBe(409);
     const stuck = make({ studio: { ...studio, releaseMemory: async () => ({ ok: false, status: 500, error: 'no' }) } });
     expect((await stuck.start('qwen38')).status).toBe(502);
-    expect(commands.calls()).toEqual([]);
+    expect(argvs()).toEqual([]);
   });
 
   it('does not start one that already answers', async () => {
     up = true;
     const services = make();
     expect((await services.start('qwen38')).status).toBe(200);
-    expect(state(services)).toBe('running');
+    expect(await state(services)).toBe('running');
     expect(released).toBe(0);
-    expect(commands.calls()).toEqual([]);
+    expect(argvs()).toEqual([]);
   });
 
-  it('fails when the start command fails, and when it does not answer in time (killing the command)', async () => {
+  it('fails when the start command fails', async () => {
     const services = make();
     await services.start('qwen38');
     commands.end(0, 1);
-    await settle();
-    expect(services.view(qwen, false)).toMatchObject({ state: 'failed', error: 'The start command failed (exit 1)' });
+    await clock.advance(5000);
+    expect(await services.view(qwen, false)).toMatchObject({ state: 'failed', error: 'The start command failed (exit 1)' });
+  });
 
-    const slow = make();
-    await slow.start('qwen38');
+  it('fails when it does not answer in time, and kills the start command', async () => {
+    const services = make();
+    await services.start('qwen38');
     await clock.advance(5000);
-    for (let waited = 5000; waited < 600_000; waited += 5000) await clock.advance(5000);
+    expect(commands.calls()[0]?.aborted()).toBe(false);
+    await pastTimeout();
+    expect(await services.view(qwen, false)).toMatchObject({ state: 'failed', error: 'Qwen3.8 did not answer within 10 min' });
+    expect(commands.calls()[0]?.aborted()).toBe(true);
+  });
+
+  it('keeps Studio waiting while a start is checked or followed, not once it runs', async () => {
+    const services = make();
+    expect(await services.loading()).toBeNull();
+    await services.start('qwen38');
+    expect(await services.loading()).toBe(
+      'Qwen3.8 is loading into memory, so Studio cannot run now: wait until it has loaded, then stop it to free the memory',
+    );
+    up = true;
     await clock.advance(5000);
-    expect(slow.view(qwen, false)).toMatchObject({ state: 'failed', error: 'Qwen3.8 did not answer within 10 min' });
-    // Killed: the fake ends a killed command at once.
-    expect(commands.calls()).toHaveLength(2);
+    expect(await services.loading()).toBeNull();
   });
 
   it('stops: runs the stop command, is stopping, then stopped once it no longer answers', async () => {
     up = true;
     const services = make();
     expect((await services.stop('qwen38', false)).status).toBe(202);
-    expect(commands.calls().map((call) => call.argv)).toEqual([stopArgv]);
-    expect(state(services)).toBe('stopping');
+    expect(argvs()).toEqual([stopArgv]);
+    expect(await state(services)).toBe('stopping');
     expect((await services.stop('qwen38', false)).status).toBe(202);
-    expect(commands.calls()).toHaveLength(1);
+    expect(argvs()).toHaveLength(1);
     expect((await services.start('qwen38')).status).toBe(409);
     up = false;
     commands.end(0, 0);
     await settle();
-    expect(state(services)).toBe('stopped');
+    expect(await state(services)).toBe('stopped');
   });
 
   it('fails a stop whose command fails or after which it still answers', async () => {
@@ -202,50 +244,118 @@ describe('LLM services', () => {
     commands.end(0, 2);
     await settle();
     // It still answers, so it is running; the error stays until the next start or stop.
-    expect(services.view(qwen, true)).toMatchObject({ state: 'running', error: 'The stop command failed (exit 2)' });
+    expect(await services.view(qwen, true)).toMatchObject({ state: 'running', error: 'The stop command failed (exit 2)' });
     await services.stop('qwen38', false);
     commands.end(1, 0);
     await settle();
-    expect(services.view(qwen, false)).toMatchObject({ state: 'failed', error: 'Qwen3.8 still answers after the stop command' });
+    expect(await services.view(qwen, false)).toMatchObject({ state: 'failed', error: 'Qwen3.8 still answers after the stop command' });
     await services.stop('qwen38', false);
-    expect(services.view(qwen, false)).toEqual({ state: 'stopping', since: expect.any(String) });
+    expect(await services.view(qwen, false)).toEqual({ state: 'stopping', since: expect.any(String) });
   });
 
   it('refuses a stop while our LLM runs are in flight, unless forced, which cancels them first', async () => {
     up = true;
     inFlight = 2;
     const services = make();
-    const refused = await services.stop('qwen38', false);
-    expect(refused).toEqual({
+    expect(await services.stop('qwen38', false)).toEqual({
       status: 409,
       body: { error: '2 LLM nodes are writing answers with Qwen3.8: stopping it cuts them off', runs: 2 },
     });
-    expect(commands.calls()).toEqual([]);
+    expect(argvs()).toEqual([]);
     expect((await services.stop('qwen38', true)).status).toBe(202);
     expect(cancelled).toEqual(['qwen38']);
-    expect(commands.calls().map((call) => call.argv)).toEqual([stopArgv]);
+    expect(argvs()).toEqual([stopArgv]);
   });
 
-  it('stops a start in progress: the start command is killed and its follower writes nothing', async () => {
+  it('without a unit, stops a start in progress: the start command is killed and its follower writes nothing', async () => {
     const services = make();
     await services.start('qwen38');
+    expect(commands.calls()[0]?.aborted()).toBe(false);
     await services.stop('qwen38', false);
-    await settle();
-    expect(state(services)).toBe('stopping');
+    expect(commands.calls()[0]?.aborted()).toBe(true);
+    expect(await state(services)).toBe('stopping');
     up = true;
     await clock.advance(5000);
-    expect(services.view(qwen, true)?.state).toBe('stopping');
+    expect((await services.view(qwen, true))?.state).toBe('stopping');
     up = false;
     commands.end(1, 0);
     await settle();
-    expect(state(services)).toBe('stopped');
+    expect(await state(services)).toBe('stopped');
   });
 
   it('after a restart, derives the state from whether the provider answers', async () => {
     const services = make();
-    expect(services.view(qwen, true)?.state).toBe('running');
-    expect(services.view(qwen, false)?.state).toBe('stopped');
-    expect(make().view(qwen, false)?.state).toBe('stopped');
+    expect((await services.view(qwen, true))?.state).toBe('running');
+    expect((await services.view(qwen, false))?.state).toBe('stopped');
+    expect((await make().view(qwen, false))?.state).toBe('stopped');
+  });
+});
+
+describe('LLM services with a systemd unit', () => {
+  it('stays starting while the unit is activating, past our timeout; fails once it is not and nothing answers', async () => {
+    const services = withUnit();
+    await services.start('qwen38');
+    commands.state.unit = 'activating';
+    await pastTimeout();
+    // Our command is killed (it only waits), the service is still loading.
+    expect(commands.calls()[0]?.aborted()).toBe(true);
+    expect(await state(services, unitQwen)).toBe('starting');
+    expect(await services.loading()).not.toBeNull();
+    commands.state.unit = 'failed';
+    await clock.advance(5000);
+    expect(await services.view(unitQwen, false)).toMatchObject({ state: 'failed', error: 'Qwen3.8 did not answer within 10 min' });
+    expect(await services.loading()).toBeNull();
+  });
+
+  it('does not fail on a failed command while the unit is activating, and runs once it answers', async () => {
+    const services = withUnit();
+    await services.start('qwen38');
+    commands.state.unit = 'activating';
+    commands.end(0, 1);
+    await clock.advance(5000);
+    expect(await state(services, unitQwen)).toBe('starting');
+    up = true;
+    await clock.advance(5000);
+    expect(await state(services, unitQwen)).toBe('running');
+  });
+
+  it('after a restart of our server, an activating unit is starting: Start does not restart it, Stop is refused', async () => {
+    commands.state.unit = 'activating';
+    const services = withUnit();
+    expect(await state(services, unitQwen)).toBe('starting');
+    expect(await services.loading()).not.toBeNull();
+    expect((await services.start('qwen38')).status).toBe(202);
+    expect(await services.stop('qwen38', true)).toEqual({
+      status: 409,
+      body: { error: 'Qwen3.8 is still loading; wait for it to finish, then stop it' },
+    });
+    expect(released).toBe(0);
+    expect(argvs()).toEqual([]);
+    // It loads, or it gives up.
+    commands.state.unit = 'active';
+    expect((await services.view(unitQwen, true))?.state).toBe('running');
+    const other = withUnit();
+    commands.state.unit = 'activating';
+    expect(await state(other, unitQwen)).toBe('starting');
+    commands.state.unit = 'failed';
+    expect(await other.view(unitQwen, false)).toMatchObject({ state: 'failed', error: 'Qwen3.8 stopped loading without answering (its unit is failed)' });
+  });
+
+  it('refuses a stop during its own start, before systemd reports activating', async () => {
+    const services = withUnit();
+    await services.start('qwen38');
+    expect((await services.stop('qwen38', false)).status).toBe(409);
+    expect(commands.calls()[0]?.aborted()).toBe(false);
+    expect(argvs()).toEqual([startArgv]);
+  });
+
+  it('reads a unit that is active but silent as stopped, and works like no unit when systemctl is missing', async () => {
+    const services = withUnit();
+    expect(await state(services, unitQwen)).toBe('stopped');
+    commands.state.unit = null;
+    expect(await state(services, unitQwen)).toBe('stopped');
+    expect((await services.start('qwen38')).status).toBe(202);
+    expect(argvs()).toEqual([startArgv]);
   });
 });
 
@@ -265,10 +375,19 @@ describe('LLM service routes', () => {
     expect((await app.request('/app-api/llm/providers/..%2Fqwen38/start', { method: 'POST' })).status).toBe(404);
   });
 
+  it('refuses a body over 1 KB on start and stop', async () => {
+    const app = appOf();
+    const big = JSON.stringify({ force: true, pad: 'x'.repeat(2000) });
+    for (const action of ['start', 'stop']) {
+      const res = await app.request(`/app-api/llm/providers/qwen38/${action}`, { method: 'POST', body: big });
+      expect(res.status, action).toBe(413);
+    }
+    expect(argvs()).toEqual([]);
+  });
+
   it('lists the service state only for a provider with commands, and validates a stop body', async () => {
     const app = appOf();
-    const list = await (await app.request('/app-api/llm/providers')).json();
-    expect(list).toEqual([
+    expect(await (await app.request('/app-api/llm/providers')).json()).toEqual([
       { id: 'qwen38', label: 'Qwen3.8', model: 'qwen3.8-flash-next', vision: true, reachable: false, service: { state: 'stopped', since: '2026-11-11T10:00:00.000Z' } },
       { id: 'small', label: 'Small', model: 'small-1', vision: false, reachable: false },
     ]);

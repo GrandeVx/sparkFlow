@@ -143,6 +143,16 @@ describe('LLM client', () => {
     expect(await commands({ start: ['systemctl', 'start'], stop: ['/bin/true'] })).toThrow(/absolute path/);
     expect(await commands({ start: ['/bin/true'] })).toThrow(/start and stop come together/);
     expect(await commands({ startTimeoutSec: 60 })).toThrow(/startTimeoutSec needs start/);
+    expect(await commands({ unit: 'x.service' })).toThrow(/unit needs start/);
+    for (const unit of ['-x.service', 'x.service --now', 'x', '../x.service', 'x;y.service']) {
+      expect(await commands({ start: ['/bin/true'], stop: ['/bin/true'], unit }), unit).toThrow(/a unit is a systemd service name/);
+    }
+    expect((await commands({ start: ['/bin/true'], stop: ['/bin/true'], unit: 'qwen38-flash-supervisor.service' }))()).toMatchObject([
+      { unit: 'qwen38-flash-supervisor.service' },
+    ]);
+    expect(loadProviders(path.join(import.meta.dirname, '../../../../deploy/llm-providers.spark.json'))).toMatchObject([
+      { id: 'qwen38', unit: 'qwen38-flash-supervisor.service', start: ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'restart', 'qwen38-flash-supervisor.service'] },
+    ]);
     expect((await commands({ start: ['/bin/true'], stop: ['/bin/false', 'x'], startTimeoutSec: 60 }))()).toMatchObject([
       { start: ['/bin/true'], stop: ['/bin/false', 'x'], startTimeoutSec: 60 },
     ]);

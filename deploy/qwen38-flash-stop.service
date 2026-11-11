@@ -1,0 +1,14 @@
+# Stops Qwen3.8 Flash Next: stop.sh stops and removes its container, freeing the GPU memory, and cuts off requests
+# in flight. A root oneshot, so the script never runs inside Spark Flow's service. Started on demand only (no
+# [Install]); Spark Flow runs `sudo -n /usr/bin/systemctl start qwen38-flash-stop.service`.
+# Install as /etc/systemd/system/qwen38-flash-stop.service (root:root, mode 0644).
+[Unit]
+Description=Stop Qwen3.8 Flash Next (remove its container, free GPU memory)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ai/qwen38-flash-next-tensorfold-v1
+ExecStart=/opt/ai/qwen38-flash-next-tensorfold-v1/stop.sh
+# TO CHECK: the supervisor unit sets Environment= lines (port, host, container name). They are not copied here; if
+# stop.sh reads any of them, copy those lines from qwen38-flash-supervisor.service.
+TimeoutStartSec=4min

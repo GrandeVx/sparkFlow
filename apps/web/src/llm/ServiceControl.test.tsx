@@ -22,7 +22,7 @@ describe('LLM service controls', () => {
     expect(strip({ state: 'stopped', since })).toContain('>Start it</button>');
     const starting = strip({ state: 'starting', since });
     expect(starting).toMatch(/Starting Qwen3\.8 · 2:0[5-7]/);
-    expect(starting).toContain('>Stop</button>');
+    expect(starting).not.toContain('<button');
     expect(strip({ state: 'running', since })).toContain('>Stop</button>');
     expect(strip({ state: 'stopping', since })).not.toContain('<button');
     const failed = strip({ state: 'failed', since, error: 'The start command failed (exit 1)' });

@@ -6,7 +6,8 @@
     "model": "qwen3.8-flash-next",
     "vision": true,
     "start": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "qwen38-flash-supervisor.service"],
-    "stop": ["/usr/bin/sudo", "-n", "/opt/ai/qwen38-flash-next-tensorfold-v1/stop.sh"],
-    "startTimeoutSec": 2100
+    "stop": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "start", "qwen38-flash-stop.service"],
+    "startTimeoutSec": 2100,
+    "unit": "qwen38-flash-supervisor.service"
   }
 ]

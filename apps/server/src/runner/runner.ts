@@ -41,6 +41,8 @@ export type Runner = {
   // The LLM requests being answered by a provider, and cancelling them all (before the provider is stopped).
   llmRuns(providerId: string): number;
   cancelLlm(providerId: string): void;
+  // What of ours is in Studio or on its way there (a pending job, a submit, a running chain), in words; null if none.
+  studioActivity(): Promise<string | null>;
 };
 
 type RunnerOptions = {
@@ -58,6 +60,8 @@ type RunnerOptions = {
   token?: () => string;
   // Stops following jobs once aborted (tests; a server shutting down).
   signal?: AbortSignal;
+  // Why Studio must not be given work now (an LLM is loading into memory), or null.
+  studioBlocked?: () => Promise<string | null>;
 };
 
 const fail = (status: ContentfulStatusCode, error: string, problems?: InputProblem[]): RunnerResult => ({
@@ -80,6 +84,7 @@ export function createRunner({
   seed = () => randomInt(2 ** 31),
   token = () => randomBytes(4).toString('hex'),
   signal,
+  studioBlocked = async () => null,
 }: RunnerOptions): Runner {
   // Job ids and submit tokens being followed, so each is followed once.
   const following = new Set<string>();
@@ -323,6 +328,9 @@ export function createRunner({
     const seeded = own === undefined || own === '' ? { ...node, params: { ...node.params, seed: seed() } } : node;
     const built = node.type === 'composition' ? await buildComposition(flow, node, caps) : buildRequest(seeded, inputs, caps);
     if (!built.ok) return fail(400, built.errors.join('; '));
+    // Checked last, so as little time as possible passes before the claim.
+    const blocked = await studioBlocked();
+    if (blocked !== null) return fail(409, blocked);
 
     // Claimed under the flow's lock: of two runs of one node, only one finds no marker. Studio keeps 120 characters
     // of a take's title (app/voice.py, app/music.py checked()), so the name is cut short enough to keep the token.
@@ -445,6 +453,17 @@ export function createRunner({
 
     cancelLlm(providerId) {
       for (const one of asking.values()) if (one.provider === providerId) one.controller.abort();
+    },
+
+    async studioActivity() {
+      for (const { id } of await store.list()) {
+        const flow = await store.get(id);
+        const studioRun = flow?.nodes.some((node) => node.submitting !== undefined || (node.pendingJob !== undefined && node.pendingJob.request.target !== 'llm'));
+        if (flow && (studioRun || flow.chain?.status === 'running')) {
+          return `The flow "${flow.name}" has ${studioRun ? 'a run in Studio' : 'a "Run from here" in progress'}`;
+        }
+      }
+      return null;
     },
   };
 }
