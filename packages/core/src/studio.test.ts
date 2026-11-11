@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { studioJobSchema, studioJobViewSchema, studioStateSchema } from './studio';
+import { studioActionsSchema, studioJobSchema, studioJobViewSchema, studioStateSchema } from './studio';
 
 // Trimmed from real Studio 4.4.1 responses.
 const runningJob = {
@@ -45,5 +45,28 @@ describe('studio schemas', () => {
     const state = { version: '4.4.1', platform: 'spark', platform_label: 'DGX SPARK', ref2va: true };
     expect(studioStateSchema.parse(state).platform_label).toBe('DGX SPARK');
     expect(studioStateSchema.safeParse({ ...state, version: undefined }).success).toBe(false);
+  });
+
+  it('reads the upscale of /api/actions, and tolerates a Studio without ReCaVSR or an odd upscale', () => {
+    // Trimmed from the live `/api/actions` on the Spark (2026-11-11).
+    const upscale = {
+      title: 'Upscale',
+      ready: true,
+      why: '',
+      lora: 'video-upscaler',
+      lora_name: 'Video Upscaler LoRA',
+      author: 'dntpi',
+      megapixels: [1.0, 2.0, 3.0, 4.0],
+      megapixel: 2.0,
+      recavsr_ready: true,
+      recavsr_why: '',
+    };
+    const turnaround = { title: 'Turnaround sheet', ready: true, why: '', sizes: [512, 1024, 2048], size: 1024 };
+    const actions = studioActionsSchema.parse({ turnaround, upscale });
+    expect(actions.upscale).toMatchObject({ megapixels: [1, 2, 3, 4], megapixel: 2, recavsr_ready: true, lora_name: 'Video Upscaler LoRA' });
+    expect(actions['turnaround']).toEqual(turnaround);
+    const older = Object.fromEntries(Object.entries(upscale).filter(([key]) => !key.startsWith('recavsr')));
+    expect(studioActionsSchema.parse({ upscale: older }).upscale).toMatchObject({ recavsr_ready: false, recavsr_why: '' });
+    expect(studioActionsSchema.parse({ upscale: { ready: 'yes' } }).upscale).toBeUndefined();
   });
 });

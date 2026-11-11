@@ -21,7 +21,7 @@ async function get(url: string): Promise<unknown> {
   return res.json();
 }
 
-// Voice and music are optional: without them only those nodes cannot run.
+// Voice, music and actions are optional: without them only those nodes cannot run.
 const optional = (url: string) =>
   get(url).catch((error: unknown) => {
     console.error(`[studio] reading ${url} failed:`, error);
@@ -29,13 +29,14 @@ const optional = (url: string) =>
   });
 
 async function fetchCapabilities(): Promise<Capabilities> {
-  const [state, edit, voice, music] = await Promise.all([
+  const [state, edit, voice, music, actions] = await Promise.all([
     get('/api/state'),
     get('/api/edit/state'),
     optional('/api/voice/state'),
     optional('/api/music/state'),
+    optional('/api/actions'),
   ]);
-  return capabilitiesSchema.parse({ state, edit, voice, music });
+  return capabilitiesSchema.parse({ state, edit, voice, music, actions });
 }
 
 export const capabilitiesQuery = { queryKey: ['studio', 'capabilities'], queryFn: fetchCapabilities, staleTime: 60_000 };

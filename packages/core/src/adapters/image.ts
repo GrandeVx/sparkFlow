@@ -1,4 +1,4 @@
-import { nodeOptions } from '../options';
+import { nodeOptions, pictureSizeFits } from '../options';
 import { choose, pathsOf, promptOf, seedOf, settle, type Adapter } from './shared';
 
 // No pictures connected: a `scout` (app/server.py build(), kind "scout"), one picture at the width and height chosen.
@@ -9,7 +9,7 @@ export const imageAdapter: Adapter = (node, inputs, caps) => {
   const prompt = promptOf(node, inputs);
   const pictures = pathsOf(inputs, 'images');
   const editing = pictures.length > 0;
-  const { params } = nodeOptions('image', caps, editing);
+  const { params } = nodeOptions('image', caps, editing, node.params);
   const errors = [
     ...(prompt === '' ? ['Write a prompt or connect a Text node'] : []),
     ...(editing && !caps.edit.ready ? [caps.edit.why || 'Studio cannot edit pictures here'] : []),
@@ -37,8 +37,12 @@ export const imageAdapter: Adapter = (node, inputs, caps) => {
       },
     }));
   }
-  return settle(values, errors, ({ image_model, size, seed }) => {
-    const [width, height] = String(size).split('x').map(Number);
-    return { kind: 'scout', params: { prompt, count: 1, width: width ?? 0, height: height ?? 0, image_model, seed, preview: true } };
-  });
+  // Studio's rule for a scout's size, checked again here: what is offered already keeps it.
+  const [width = 0, height = 0] = String(values.size).split('x').map(Number);
+  const fits = typeof values.image_model !== 'string' || typeof values.size !== 'string' || pictureSizeFits(values.image_model, width, height);
+  const sized = fits ? errors : [...errors, `${values.image_model} does not make ${width} × ${height} pictures`];
+  return settle(values, sized, ({ image_model, seed }) => ({
+    kind: 'scout',
+    params: { prompt, count: 1, width, height, image_model, seed, preview: true },
+  }));
 };

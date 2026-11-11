@@ -17,17 +17,48 @@ type Params = Readonly<Record<string, string | number | boolean>>;
 
 // The param that names a node's model: shown top right on the node and chosen in the model picker.
 // For Video it is Studio's `quality`, which picks the engine (FastH3 at 4, 8 or 20 passes, or MiniMax H3).
-export const modelParam: Partial<Record<NodeType, string>> = { image: 'image_model', video: 'quality' };
+// For Upscale it is the method, `backend`.
+export const modelParam: Partial<Record<NodeType, string>> = { image: 'image_model', video: 'quality', upscale: 'backend' };
 
-// Hard-coded: Studio serves no list of picture sizes, its own page writes them down. These are the sizes of
-// app/static/index.html's "The picture" (Size); app/server.py build() takes any width and height that are
-// multiples of 16 from 256 to 2048 for a scout.
-export const pictureSizes: Choice[] = [
-  { value: '1344x768', label: '16:9', note: '1344 × 768' },
-  { value: '1664x928', label: '16:9 large', note: '1664 × 928' },
-  { value: '1024x1024', label: '1:1', note: '1024 × 1024' },
-  { value: '768x1344', label: '9:16', note: '768 × 1344' },
+// The picture model the user added to Studio on the Spark, which makes large pictures.
+export const h3ImageModel = 'minimax-h3-image';
+
+// The width and height a scout takes (app/server.py build(), on the Spark): multiples of 16 from 256 to 2048; for
+// MiniMax H3 Image multiples of 32 up to 5472 a side and at most 17 million pixels.
+export function pictureSizeFits(model: string, width: number, height: number): boolean {
+  const h3 = model === h3ImageModel;
+  const [most, multiple] = h3 ? [5472, 32] : [2048, 16];
+  const side = (one: number) => one % multiple === 0 && one >= 256 && one <= most;
+  return side(width) && side(height) && (!h3 || width * height <= 17_000_000);
+}
+
+// Hard-coded: Studio serves no list of picture sizes, its own page writes them down. The ones not `large` are the
+// sizes of app/static/index.html's "The picture" (Size); the `large` ones, grouped by shape among them, are for
+// MiniMax H3 Image only (the user measured 2048 × 2048, 4096 × 2304 and 4096 × 4096 on the Spark). A model is
+// offered those of its sizes that pictureSizeFits.
+const sizeTable: { width: number; height: number; label: string; large?: true }[] = [
+  { width: 1344, height: 768, label: '16:9' },
+  { width: 1664, height: 928, label: '16:9 large' },
+  { width: 2048, height: 1152, label: '16:9 2K', large: true },
+  { width: 4096, height: 2304, label: '16:9 4K', large: true },
+  { width: 1024, height: 1024, label: '1:1' },
+  { width: 2048, height: 2048, label: '1:1 2K', large: true },
+  { width: 4096, height: 4096, label: '1:1 4K', large: true },
+  { width: 768, height: 1344, label: '9:16' },
+  { width: 1152, height: 2048, label: '9:16 2K', large: true },
+  { width: 2304, height: 4096, label: '9:16 4K', large: true },
 ];
+
+// The sizes a scout with `model` is offered: "1344x768", noted with its pixels and megapixels.
+export function pictureSizes(model: string | null): Choice[] {
+  return sizeTable
+    .filter((size) => (!size.large || model === h3ImageModel) && pictureSizeFits(model ?? '', size.width, size.height))
+    .map(({ width, height, label }) => ({
+      value: `${width}x${height}`,
+      label,
+      note: `${width} × ${height} · ${((width * height) / 1e6).toFixed(1)} MP`,
+    }));
+}
 
 // Hard-coded likewise: the sizes of an edit's result on app/static/edit.js ("Size of the result"). "source" keeps the
 // edited picture's size; a number asks for about that many pixels squared, in the picture's shape
@@ -67,13 +98,48 @@ function quality([value, text]: [string, string]): Choice {
   return rest.length > 0 ? { value, label, note: rest.join(', ') } : { value, label };
 }
 
-function params(type: NodeType, caps: Capabilities, editing: boolean): Record<string, ParamSpec> {
+// Hard-coded: Studio names neither upscale method nor serves their scales and colour fixes (app/actions.py build()).
+// "h3" is MiniMax H3 with Studio's "Video Upscaler LoRA". `ready` and `why` are Studio's.
+export function upscaleMethods(caps: Capabilities): { id: string; label: string; note: string; ready: boolean; why: string }[] {
+  const upscale = caps.actions?.upscale;
+  return [
+    { id: 'recavsr', label: 'ReCaVSR', note: '2x or 4x, keeps the frame rate and sound', ready: upscale?.recavsr_ready ?? false, why: upscale?.recavsr_why ?? '' },
+    { id: 'h3', label: 'H3 Upscaler', note: upscale?.lora_name ?? 'Video Upscaler LoRA', ready: upscale?.ready ?? false, why: upscale?.why ?? '' },
+  ];
+}
+const scales: Choice[] = [
+  { value: 2, label: '2x' },
+  { value: 4, label: '4x', note: 'Up to 3840 × 2160 in all' },
+];
+const colourFixes: Choice[] = [
+  { value: 'wavelet', label: 'Wavelet', note: 'Colour fix: keeps the colours of the source' },
+  { value: 'adain', label: 'AdaIN', note: 'Colour fix: matches the overall colour' },
+  { value: 'none', label: 'No colour fix' },
+];
+
+function upscaleParams(caps: Capabilities, chosen: Params): Record<string, ParamSpec> {
+  const backend = spec(upscaleMethods(caps).filter((method) => method.ready).map(({ id, label, note }) => ({ value: id, label, note })));
+  const method = paramValue(chosen, 'backend', backend);
+  if (method === 'recavsr') return { backend, scale: spec(scales), color_fix: spec(colourFixes) };
+  const upscale = caps.actions?.upscale;
+  const megapixels = (upscale?.megapixels ?? [])
+    .map((value) => ({ value, label: `${value} MP` }))
+    // Studio's default first, so it is the default here too.
+    .toSorted((a, b) => Number(b.value === upscale?.megapixel) - Number(a.value === upscale?.megapixel));
+  return method === 'h3' ? { backend, megapixels: spec(megapixels) } : { backend };
+}
+
+function params(type: NodeType, caps: Capabilities, editing: boolean, chosen: Params): Record<string, ParamSpec> {
   const { state } = caps;
   switch (type) {
-    case 'image':
-      return editing
-        ? { image_model: spec(editModels(caps)), size: spec(editSizes) }
-        : { image_model: spec(models(state.image_models)), size: spec(pictureSizes) };
+    case 'image': {
+      if (editing) return { image_model: spec(editModels(caps)), size: spec(editSizes) };
+      const model = spec(models(state.image_models));
+      const chosenModel = paramValue(chosen, 'image_model', model);
+      return { image_model: model, size: spec(pictureSizes(chosenModel === null ? null : String(chosenModel))) };
+    }
+    case 'upscale':
+      return upscaleParams(caps, chosen);
     case 'video':
       return {
         quality: spec(Object.entries(state.qualities).map(quality)),
@@ -105,7 +171,7 @@ function params(type: NodeType, caps: Capabilities, editing: boolean): Record<st
 
 // The song engine a Music node uses (see paramValue), and Studio's state of it.
 export function musicEngine(caps: Capabilities, chosen: Params) {
-  const engine = paramValue(chosen, 'engine', params('music', caps, false)['engine']);
+  const engine = paramValue(chosen, 'engine', params('music', caps, false, chosen)['engine']);
   return engine === null ? undefined : caps.music?.engines[String(engine)];
 }
 
@@ -123,6 +189,11 @@ function sampling(state: { defaults: Record<string, number>; ranges: Record<stri
 
 function ranges(type: NodeType, caps: Capabilities, chosen: Params): Record<string, RangeSpec> {
   if (type === 'tts') return sampling(caps.voice);
+  // Hard-coded: Studio serves no range for H3's re-draw (app/actions.py build(): 0 to 0.4, 0.1 tested).
+  if (type === 'upscale') {
+    const h3 = paramValue(chosen, 'backend', upscaleParams(caps, chosen)['backend']) === 'h3';
+    return h3 ? { denoise: { min: 0, max: 0.4, default: 0.1, integer: false } } : {};
+  }
   if (type !== 'music') return {};
   const engine = musicEngine(caps, chosen);
   if (engine === undefined) return {};
@@ -139,11 +210,11 @@ function chars(type: NodeType, caps: Capabilities, chosen: Params): Record<strin
 
 // The params a node of `type` offers, and its multi-input limits, from Studio's capabilities.
 // `editing`: an Image node with pictures connected, which Studio runs as an edit. `chosen`: the node's params, where
-// they change what is offered (a Music node's engine).
+// they change what is offered (an Image node's model, a Music node's engine, an Upscale node's method).
 export function nodeOptions(type: NodeType, caps: Capabilities, editing = false, chosen: Params = {}): NodeOptions {
   const limits = nodeType(type).inputs.flatMap((port) => (port.max ? [[port.id, port.max(caps)] as const] : []));
   return {
-    params: params(type, caps, editing),
+    params: params(type, caps, editing, chosen),
     ranges: ranges(type, caps, chosen),
     limits: Object.fromEntries(limits),
     chars: chars(type, caps, chosen),

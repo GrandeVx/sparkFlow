@@ -6,6 +6,7 @@ import { imageAdapter } from './image';
 import { musicAdapter } from './music';
 import type { Adapter, Built } from './shared';
 import { ttsAdapter } from './tts';
+import { upscaleAdapter } from './upscale';
 import { videoAdapter } from './video';
 
 export { buildLlmRequest, llmImageLimit } from './llm';
@@ -17,6 +18,7 @@ export const adapters: Partial<Record<NodeType, Adapter>> = {
   video: videoAdapter,
   tts: ttsAdapter,
   music: musicAdapter,
+  upscale: upscaleAdapter,
 };
 
 export function buildRequest(node: FlowNode, inputs: ResolvedInputs, caps: Capabilities): Built {

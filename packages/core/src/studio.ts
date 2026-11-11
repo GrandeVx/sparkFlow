@@ -93,12 +93,32 @@ export const studioMusicStateSchema = z.looseObject({
 });
 export type StudioMusicState = z.infer<typeof studioMusicStateSchema>;
 
-// `voice` and `music` are read only where they are used; absent, those nodes do not run.
+// `GET /api/actions` (app/actions.py state()): the Library's actions, each ready or why not. We read the upscale's
+// two methods: H3 (the "Video Upscaler LoRA", to one of `megapixels`, `megapixel` its default) and ReCaVSR.
+export const studioActionsSchema = z.looseObject({
+  upscale: z
+    .looseObject({
+      ready: z.boolean(),
+      why: z.string(),
+      lora_name: z.string().nullish().catch(null),
+      megapixels: z.array(z.number().positive()),
+      megapixel: z.number(),
+      // Absent on a Studio without ReCaVSR.
+      recavsr_ready: z.boolean().catch(false),
+      recavsr_why: z.string().catch(''),
+    })
+    .optional()
+    .catch(undefined),
+});
+export type StudioActions = z.infer<typeof studioActionsSchema>;
+
+// `voice`, `music` and `actions` are read only where they are used; absent, those nodes do not run.
 export const capabilitiesSchema = z.object({
   state: studioRenderStateSchema,
   edit: studioEditStateSchema,
   voice: studioVoiceStateSchema.optional(),
   music: studioMusicStateSchema.optional(),
+  actions: studioActionsSchema.optional(),
 });
 export type Capabilities = z.infer<typeof capabilitiesSchema>;
 

@@ -56,6 +56,19 @@ export const caps: Capabilities = capabilitiesSchema.parse({
       },
     },
   },
+  // Trimmed from the live `/api/actions` on the Spark (2026-11-11).
+  actions: {
+    upscale: {
+      title: 'Upscale',
+      ready: true,
+      why: '',
+      lora_name: 'Video Upscaler LoRA',
+      megapixels: [1.0, 2.0, 3.0, 4.0],
+      megapixel: 2.0,
+      recavsr_ready: true,
+      recavsr_why: '',
+    },
+  },
 });
 
 export function okGeneration(id: string, assets: Generation['assets']): Generation {

@@ -60,6 +60,8 @@ export const nodeTypes = {
     ],
     outputs: ['text'],
   },
+  // Required: an Upscale node without a video does not run (adapters/upscale.ts).
+  upscale: { inputs: [{ id: 'video', label: 'Video', type: 'video' }], outputs: ['video'] },
   text: { inputs: [], outputs: ['text'] },
   upload: { inputs: [], outputs: ['image', 'video', 'audio'] },
 } as const satisfies Record<string, NodeTypeDef>;

@@ -12,6 +12,7 @@ export const nodeComponents = {
   tts: AudioNode,
   music: AudioNode,
   llm: LlmNode,
+  upscale: GenerateNode,
   text: TextNode,
   upload: UploadNode,
 } satisfies Record<NodeType, NodeTypes[string]>;

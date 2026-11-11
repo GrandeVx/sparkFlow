@@ -18,6 +18,7 @@ const labels: Record<string, string> = {
   steps: 'Steps',
   dit_cfg: 'Guidance (DiT)',
   ar_cfg: 'Guidance (AR)',
+  denoise: 'Re-draw strength',
 };
 
 // The node's params with `name` set to what a field holds: a number when it reads as one, left out when empty.
@@ -75,16 +76,17 @@ export function LengthControl({ id, params, spec }: { id: string; params: Params
   );
 }
 
-// Studio's sampling settings behind one button: a field per setting, empty for Studio's default (its placeholder).
-export function SamplingControl({ id, params, ranges }: { id: string; params: Params; ranges: Record<string, RangeSpec> }) {
+// Studio's sampling settings (or others, named by `title`) behind one button: a field per setting, empty for Studio's
+// default (its placeholder).
+export function SamplingControl({ id, params, ranges, title = 'Sampling settings' }: { id: string; params: Params; ranges: Record<string, RangeSpec>; title?: string }) {
   const updateNode = useCanvas((state) => state.updateNode);
   const entries = Object.entries(ranges).filter(([name]) => name !== 'seconds');
   if (entries.length === 0) return null;
   return (
     <Popover>
-      <Tooltip label="Sampling settings">
+      <Tooltip label={title}>
         <PopoverTrigger asChild>
-          <button type="button" aria-label="Sampling settings" className={`${icon} data-[state=open]:bg-hover`}>
+          <button type="button" aria-label={title} className={`${icon} data-[state=open]:bg-hover`}>
             <SlidersHorizontal className="size-4" strokeWidth={1.75} />
           </button>
         </PopoverTrigger>

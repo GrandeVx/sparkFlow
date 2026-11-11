@@ -25,5 +25,7 @@ export const studioRoutes = [
   { method: 'GET', path: '/api/music/state' },
   { method: 'GET', path: '/api/music/takes/:id' },
   { method: 'GET', path: '/api/sound/state' },
+  // The Library's actions, each ready or why not: the Upscale node reads its methods and sizes there.
+  { method: 'GET', path: '/api/actions' },
   { method: 'GET', path: '/files/*' },
 ] as const satisfies readonly { method: 'GET' | 'POST'; path: string }[];

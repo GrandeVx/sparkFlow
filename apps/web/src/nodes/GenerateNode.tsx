@@ -1,4 +1,4 @@
-import { modelCatalogue, modelParam, nodeOptions, outputType, paramValue, type FlowNode, type MediaAsset } from '@spark-flow/core';
+import { modelCatalogue, modelParam, nodeOptions, outputType, paramValue, promptPort, type FlowNode, type MediaAsset } from '@spark-flow/core';
 import type { NodeProps } from '@xyflow/react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { useCapabilities, useDiscover } from '../api/studio';
@@ -9,6 +9,7 @@ import { PromptEditor } from '../mentions/PromptEditor';
 import { shownGeneration } from '../run/history';
 import { useRuns } from '../run/runs';
 import { Tooltip } from '../ui/Tooltip';
+import { upscaleCatalogue } from './catalogues';
 import { History } from './History';
 import { InputThumbs } from './InputThumbs';
 import { mediaInputs, textInputs } from './layout';
@@ -19,9 +20,10 @@ import { MediaInputs, OutputPort, TextInputs } from './PortHandle';
 import { RunButton } from './RunButton';
 import { RunError } from './RunError';
 import { RunProgress } from './RunProgress';
+import { SamplingControl } from './RangeParams';
 import { useNodeRun } from './useNodeRun';
 
-// Image and Video: media on top, prompt and Run below, params under the card when selected.
+// Image, Video and Upscale: media on top, prompt (none for Upscale) and Run below, params under the card when selected.
 export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
   const caps = useCapabilities();
   const discover = useDiscover();
@@ -33,8 +35,9 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const run = useNodeRun(id, data);
   const updateNode = useCanvas((state) => state.updateNode);
 
-  const specs = caps ? nodeOptions(type, caps, editing).params : {};
-  const catalogue = caps ? modelCatalogue(type, caps, discover, editing) : null;
+  const options = caps ? nodeOptions(type, caps, editing, data.params) : undefined;
+  const specs = options?.params ?? {};
+  const catalogue = caps ? (type === 'upscale' ? upscaleCatalogue(caps) : modelCatalogue(type, caps, discover, editing)) : null;
   const param = modelParam[type];
   const modelSpec = param === undefined ? undefined : specs[param];
   const modelValue = param && modelSpec ? paramValue(data.params, param, modelSpec) : null;
@@ -52,11 +55,12 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   ) : shown && shown.status !== 'ok' ? (
     <RunFailed cancelled={shown.status === 'cancelled'} error={shown.error} />
   ) : (
-    <MediaEmpty icon={Icon} text={`Your ${noun} will appear here`} />
+    <MediaEmpty icon={Icon} text={type === 'upscale' ? 'The upscaled video will appear here' : `Your ${noun} will appear here`} />
   );
 
   const bar = (
     <ParamsBar id={id} params={data.params} specs={specs} catalogue={catalogue} asset={run.running ? undefined : media}>
+      {options && <SamplingControl id={id} params={data.params} ranges={options.ranges} title="More settings" />}
       {refVideos && (
         <Tooltip label={sound ? 'Reference videos give their sound too' : "Reference videos' sound is left out"}>
           <button
@@ -85,7 +89,11 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
         <OutputPort nodeId={id} type={outputType(node)} />
       </div>
       <div className="relative flex items-end gap-3 p-3.5 pl-4">
-        <PromptEditor id={id} value={data.prompt} placeholder={`Describe the ${noun} you want`} />
+        {promptPort[type] === undefined ? (
+          <p className="min-w-0 flex-1 self-center text-[13px] text-fg-subtle">Upscales the connected video</p>
+        ) : (
+          <PromptEditor id={id} value={data.prompt} placeholder={`Describe the ${noun} you want`} />
+        )}
         <RunButton id={id} run={run} />
         <TextInputs nodeId={id} ports={textInputs(type)} />
       </div>

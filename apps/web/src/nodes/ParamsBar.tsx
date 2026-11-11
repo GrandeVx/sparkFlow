@@ -22,6 +22,10 @@ const paramLabels: Record<string, string> = {
   size: 'Size',
   engine: 'Engine',
   provider: 'Model',
+  backend: 'Method',
+  scale: 'Scale',
+  color_fix: 'Colour fix',
+  megapixels: 'Size',
 };
 const labelOf = (key: string) => paramLabels[key] ?? key;
 

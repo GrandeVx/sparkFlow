@@ -1,4 +1,4 @@
-import type { Capabilities, Catalogue, LlmProviderView, ParamSpec } from '@spark-flow/core';
+import { upscaleMethods, type Capabilities, type Catalogue, type LlmProviderView, type ParamSpec } from '@spark-flow/core';
 
 // The model pickers of Music and LLM nodes: Studio's song engines and the server's LLMs. Those that cannot run now
 // are listed, marked, and cannot be picked.
@@ -17,6 +17,20 @@ export function engineCatalogue(caps: Capabilities): Catalogue | null {
     }))
     .toSorted((a, b) => Number(b.id === music.engine) - Number(a.id === music.engine));
   return { param: 'engine', entries, tags: [] };
+}
+
+// An Upscale node's methods; one Studio cannot run says why in its own words.
+export function upscaleCatalogue(caps: Capabilities): Catalogue {
+  const entries = upscaleMethods(caps).map(({ id, label, note, ready, why }) => ({
+    id,
+    label,
+    note,
+    available: ready,
+    installed: ready,
+    ...(ready ? {} : { why: why || 'Not installed' }),
+    tags: [],
+  }));
+  return { param: 'backend', entries, tags: [] };
 }
 
 export function providerSpec(providers: readonly LlmProviderView[]): ParamSpec {
