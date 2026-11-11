@@ -69,6 +69,7 @@ export const studioVoiceStateSchema = z.looseObject({
   text_limit: limitSchema,
   // The length of a reference clip to clone a voice from, in seconds.
   reference_seconds: rangeSchema,
+  licence: z.string().optional().catch(undefined),
 });
 export type StudioVoiceState = z.infer<typeof studioVoiceStateSchema>;
 
@@ -80,6 +81,9 @@ export const studioMusicEngineSchema = z.looseObject({
   seconds: rangeSchema,
   caption_limit: limitSchema,
   lyrics_limit: limitSchema,
+  // The model's name ("MiniMax-Music3") and its licence, in Studio's words.
+  credit: z.string().optional().catch(undefined),
+  licence: z.string().optional().catch(undefined),
 });
 // `GET /api/music/state` (app/music.py state()): `engine` is the one a song that names none gets.
 export const studioMusicStateSchema = z.looseObject({
@@ -129,8 +133,11 @@ export type StudioJobList = z.infer<typeof studioJobListSchema>;
 const reading = z.number().nullish();
 // The `telemetry` event of `GET /api/events` and `GET /api/telemetry` (app/telemetry.py snapshot()).
 export const studioTelemetrySchema = z.looseObject({
-  gpu: z.looseObject({ util_pct: reading, temp_c: reading, power_w: reading }).nullish(),
-  memory: z.looseObject({ total_mb: reading, available_mb: reading, used_pct: reading }).nullish(),
+  // When it was read, on the Spark's clock (Unix seconds).
+  time: reading,
+  gpu: z.looseObject({ name: z.string().nullish(), util_pct: reading, temp_c: reading, power_w: reading }).nullish(),
+  // `floor_mb`: the memory Studio's guard keeps free; it refuses work that would go below it.
+  memory: z.looseObject({ total_mb: reading, available_mb: reading, floor_mb: reading, used_pct: reading }).nullish(),
   disk: z.looseObject({ free_gb: reading, total_gb: reading, used_pct: reading }).nullish(),
   jobs: z
     .looseObject({
@@ -146,7 +153,8 @@ export type StudioTelemetry = z.infer<typeof studioTelemetrySchema>;
 
 // `GET /api/discover` (app/discover.py state()): every file an engine needs, found or not. On a Spark or a Mac, a need
 // that is a model carries `model` (a key of app/model_catalog.json) and `model_metadata.label` (model_metadata.py).
-// `state` "expected" means the file is where Studio looks for it.
+// `state`: "expected" (the file is where Studio looks for it), "found" (elsewhere on disk, to be linked),
+// "needs-conversion", "scanning" or "missing".
 export const studioNeedSchema = z.looseObject({
   id: z.string(),
   label: z.string(),
@@ -154,7 +162,12 @@ export const studioNeedSchema = z.looseObject({
   state: z.string(),
   model: z.string().nullish(),
   model_metadata: z.looseObject({ label: z.string() }).nullish(),
-  install: z.looseObject({ size_gb: z.number().nullish() }).nullish(),
+  // `shown`: the command Studio shows to install it; with `how` "first_use", a sentence saying it downloads itself.
+  install: z
+    .looseObject({ how: z.string().nullish().catch(null), size_gb: z.number().nullish(), shown: z.string().nullish().catch(null) })
+    .nullish(),
+  // Part of an engine it can run without.
+  optional: z.boolean().nullish().catch(null),
 });
 export type StudioNeed = z.infer<typeof studioNeedSchema>;
 // One odd need must not hide the others.
@@ -164,3 +177,9 @@ export const studioDiscoverSchema = z.looseObject({
     .transform((items) => items.flatMap((item) => studioNeedSchema.safeParse(item).data ?? [])),
 });
 export type StudioDiscover = z.infer<typeof studioDiscoverSchema>;
+
+// `GET /api/sound/state` (app/sound.py): sound effects (`sfx`) and foley, each ready or why not, with its licence.
+export const studioSoundStateSchema = z.looseObject({
+  kinds: z.record(z.string(), z.looseObject({ ready: z.boolean(), why: z.string(), licence: z.string().optional().catch(undefined) })),
+});
+export type StudioSoundState = z.infer<typeof studioSoundStateSchema>;

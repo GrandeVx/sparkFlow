@@ -4,7 +4,8 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import path from 'node:path';
 import { inFlight } from '../runner/results';
 
-export type FlowSummary = { id: string; name: string; updatedAt: string; cover: MediaAsset | null };
+// `running`: a node has a job in flight or a "Run from here" runs; deleting the flow cancels them.
+export type FlowSummary = { id: string; name: string; updatedAt: string; cover: MediaAsset | null; running: boolean };
 // `dropped`: stored nodes with a job in flight that the write removed, whose Studio jobs should be cancelled.
 export type Replaced =
   | { ok: true; flow: Flow; dropped: FlowNode[] }
@@ -14,7 +15,8 @@ export type Replaced =
 export type FlowStore = {
   list(): Promise<FlowSummary[]>;
   get(id: string): Promise<Flow | null>;
-  create(name: string): Promise<Flow>;
+  // `content`: the graph to start from (a duplicate); empty without it.
+  create(name: string, content?: Pick<Flow, 'nodes' | 'edges' | 'viewport'>): Promise<Flow>;
   // A client save. It cannot remove a generation; the generation delete route does, as a runner-side write.
   replace(id: string, flow: Flow): Promise<Replaced>;
   // A runner write.
@@ -159,7 +161,13 @@ export function createFlowStore(dataDir: string): FlowStore {
       );
       return flows
         .filter((flow) => flow !== null)
-        .map((flow) => ({ id: flow.id, name: flow.name, updatedAt: flow.updatedAt, cover: coverOf(flow) }))
+        .map((flow) => ({
+          id: flow.id,
+          name: flow.name,
+          updatedAt: flow.updatedAt,
+          cover: coverOf(flow),
+          running: flow.chain?.status === 'running' || flow.nodes.some(inFlight),
+        }))
         .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
 
@@ -169,19 +177,9 @@ export function createFlowStore(dataDir: string): FlowStore {
       return file === null ? null : read(file, id);
     },
 
-    async create(name) {
+    async create(name, content = { viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], edges: [] }) {
       const id = randomUUID();
-      const flow: Flow = {
-        schema: 1,
-        id,
-        name,
-        updatedAt: now(),
-        rev: 0,
-        studioVersion: null,
-        viewport: { x: 0, y: 0, zoom: 1 },
-        nodes: [],
-        edges: [],
-      };
+      const flow: Flow = { schema: 1, id, name, updatedAt: now(), rev: 0, studioVersion: null, ...content };
       const created = await withFile(id, null, (file) => write(file, flow));
       if (created === null) throw new Error(`generated an invalid flow id ${id}`);
       return created;

@@ -36,6 +36,15 @@ describe('allowlist', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('forwards the memory release, and only as a POST', async () => {
+    const { app, calls } = setup();
+    expect((await app.request('/api/memory/release', post({}))).status).toBe(200);
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.url).toBe(`${studioUrl}/api/memory/release`);
+    expect((await app.request('/api/memory/release')).status).toBe(404);
+    expect(calls).toHaveLength(1);
+  });
+
   it('returns 404 for a listed path with the wrong method', async () => {
     const { app, calls } = setup();
     const res = await app.request('/api/state', { method: 'POST' });

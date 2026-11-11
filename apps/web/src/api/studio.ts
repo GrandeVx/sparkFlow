@@ -2,13 +2,17 @@ import {
   capabilitiesSchema,
   llmProviderViewSchema,
   studioDiscoverSchema,
+  studioJobSchema,
   studioJobViewSchema,
+  studioMemorySchema,
+  studioSoundStateSchema,
+  telemetryHistorySchema,
   type Capabilities,
   type LlmProviderView,
   type StudioDiscover,
   type StudioJobView,
 } from '@spark-flow/core';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 
 async function get(url: string): Promise<unknown> {
@@ -34,18 +38,21 @@ async function fetchCapabilities(): Promise<Capabilities> {
   return capabilitiesSchema.parse({ state, edit, voice, music });
 }
 
+export const capabilitiesQuery = { queryKey: ['studio', 'capabilities'], queryFn: fetchCapabilities, staleTime: 60_000 };
+export const discoverQuery = {
+  queryKey: ['studio', 'discover'],
+  queryFn: async (): Promise<StudioDiscover> => studioDiscoverSchema.parse(await get('/api/discover')),
+  staleTime: 5 * 60_000,
+};
+
 // What Studio can do right now; undefined until it answers.
 export function useCapabilities(): Capabilities | undefined {
-  return useQuery({ queryKey: ['studio', 'capabilities'], queryFn: fetchCapabilities, staleTime: 60_000 }).data;
+  return useQuery(capabilitiesQuery).data;
 }
 
 // Every model file Studio knows of, found or not; undefined until it answers.
 export function useDiscover(): StudioDiscover | undefined {
-  return useQuery({
-    queryKey: ['studio', 'discover'],
-    queryFn: async () => studioDiscoverSchema.parse(await get('/api/discover')),
-    staleTime: 5 * 60_000,
-  }).data;
+  return useQuery(discoverQuery).data;
 }
 
 // A running job as Studio shows it: progress and live preview. Polled while `jobId` is set.
@@ -70,3 +77,48 @@ export function useLlmProviders(): LlmProviderView[] | undefined {
 }
 
 export const fileUrl = (path: string) => `/files/${path.split('/').map(encodeURIComponent).join('/')}`;
+
+// The last samples of GPU load, memory, temperature and power, one every 10 s; read again as often.
+export const useTelemetryHistory = () =>
+  useQuery({
+    queryKey: ['studio', 'telemetry-history'],
+    queryFn: async () => telemetryHistorySchema.parse(await get('/api/telemetry/history')),
+    refetchInterval: 10_000,
+  });
+
+// Studio's modules in memory and the largest other programs.
+export const useMemory = () =>
+  useQuery({ queryKey: ['studio', 'memory'], queryFn: async () => studioMemorySchema.parse(await get('/api/memory')), refetchInterval: 5000 });
+
+// Studio's recent jobs with their titles, newest first; one it cannot read is left out.
+export const useStudioJobs = () =>
+  useQuery({
+    queryKey: ['studio', 'jobs'],
+    queryFn: async () => z.array(z.unknown()).parse(await get('/api/jobs')).flatMap((job) => studioJobSchema.safeParse(job).data ?? []),
+    refetchInterval: 3000,
+  });
+
+// Free and total disk, as Studio measures its data folder.
+export const useStorage = () =>
+  useQuery({
+    queryKey: ['studio', 'storage'],
+    queryFn: async () =>
+      z.looseObject({ free_gb: z.number().nullish(), total_gb: z.number().nullish(), used_pct: z.number().nullish() }).parse(await get('/api/storage')),
+    refetchInterval: 60_000,
+  });
+
+// Sound effects and foley: ready or why not, and their licences.
+export const useSoundState = () =>
+  useQuery({ queryKey: ['studio', 'sound'], queryFn: async () => studioSoundStateSchema.parse(await get('/api/sound/state')), staleTime: 60_000 });
+
+// Asks Studio to give back what its idle modules hold. It never touches what a running job uses.
+export function useReleaseMemory() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await fetch('/api/memory/release', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      if (!res.ok) throw new Error(`Studio refused the release (${res.status})`);
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: ['studio', 'memory'] }),
+  });
+}

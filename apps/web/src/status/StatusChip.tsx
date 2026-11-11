@@ -4,7 +4,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover';
 import { useLive } from './live';
 
 const gb = (mb: number) => `${(mb / 1024).toFixed(0)} GB`;
-const known = (value: number | null | undefined): value is number => typeof value === 'number';
+export const known = (value: number | null | undefined): value is number => typeof value === 'number';
 
 // "Rendering 6/20", "2 queued", or null when Studio is idle.
 function jobState(jobs: StudioTelemetry['jobs']): string | null {
@@ -24,6 +24,18 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
+// The chip's numbers: GPU load, memory used and temperature; the queue; whether Studio warns.
+export function glance(telemetry: StudioTelemetry) {
+  const { gpu, memory } = telemetry;
+  const used = known(memory?.total_mb) && known(memory.available_mb) ? memory.total_mb - memory.available_mb : null;
+  const parts = [
+    known(gpu?.util_pct) ? `GPU ${Math.round(gpu.util_pct)}%` : null,
+    used === null ? null : gb(used),
+    known(gpu?.temp_c) ? `${Math.round(gpu.temp_c)}°C` : null,
+  ].filter((part) => part !== null);
+  return { used, busy: jobState(telemetry.jobs), warn: telemetry.warnings.length > 0, parts };
+}
+
 // The Spark at a glance, from Studio's telemetry: GPU load, memory used, temperature and the queue; power, free disk
 // and Studio's own warnings in a popover. Amber only when Studio warns.
 export function StatusChip() {
@@ -33,14 +45,7 @@ export function StatusChip() {
     return <span className="flex items-center gap-2 px-2.5 text-[13px] text-fg-subtle">{connected ? 'Spark' : 'Connecting to the Spark…'}</span>;
   }
   const { gpu, memory, disk, warnings } = telemetry;
-  const used = known(memory?.total_mb) && known(memory.available_mb) ? memory.total_mb - memory.available_mb : null;
-  const busy = jobState(telemetry.jobs);
-  const warn = warnings.length > 0;
-  const parts = [
-    known(gpu?.util_pct) ? `GPU ${Math.round(gpu.util_pct)}%` : null,
-    used === null ? null : gb(used),
-    known(gpu?.temp_c) ? `${Math.round(gpu.temp_c)}°C` : null,
-  ].filter(Boolean);
+  const { used, busy, warn, parts } = glance(telemetry);
 
   return (
     <Popover>

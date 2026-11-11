@@ -56,6 +56,15 @@ export function flowRoutes(store: FlowStore, runner: Runner): Hono {
     return c.body(null, 204);
   });
 
+  // A copy with the same nodes, edges and generations; jobs in flight stay with the original.
+  app.post('/:id/duplicate', async (c) => {
+    const source = await store.get(c.req.param('id'));
+    if (source === null) return notFound(c);
+    const nodes = source.nodes.map((node) => ({ ...node, pendingJob: undefined, submitting: undefined }));
+    const name = `${source.name} copy`.slice(0, 200);
+    return c.json(await store.create(name, { nodes, edges: source.edges, viewport: source.viewport }), 201);
+  });
+
   app.post('/:id/nodes/:nodeId/run', async (c) => answer(c, await runner.run(c.req.param('id'), c.req.param('nodeId'))));
   app.post('/:id/nodes/:nodeId/run-from', async (c) =>
     answer(c, await runner.runFrom(c.req.param('id'), c.req.param('nodeId'))),

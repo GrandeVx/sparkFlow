@@ -1,14 +1,16 @@
 import { useReactFlow, useStore } from '@xyflow/react';
-import { ChevronDown, CircleAlert, Cloud, CloudOff, LoaderCircle } from 'lucide-react';
+import { ChevronDown, CircleAlert, Cloud, CloudOff, House, LayoutGrid, LoaderCircle } from 'lucide-react';
 import { useState } from 'react';
+import { useLocation } from 'wouter';
 import { StatusChip } from '../status/StatusChip';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../ui/Menu';
 import { useCanvas, type SaveStatus } from './store';
 
 const pill = 'absolute top-4 z-10 flex h-12 items-center rounded-xl border border-line bg-node text-[15px] font-medium shadow-float';
 
-// Top left: product name and the flow's name, editable in place.
+// Top left: the product's name, a menu back to Home and Flows, and the flow's name, editable in place.
 export function TitlePill() {
+  const [, navigate] = useLocation();
   const name = useCanvas((state) => state.meta?.name ?? '');
   const setName = useCanvas((state) => state.setName);
   const [draft, setDraft] = useState<string | null>(null);
@@ -18,8 +20,26 @@ export function TitlePill() {
   };
   return (
     <div className={`${pill} left-4`}>
-      <span className="flex h-full items-center px-4 text-fg">Spark Flow</span>
-      <span className="h-full w-px bg-line" />
+      <Menu>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            className="ml-1.5 flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-fg hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none data-[state=open]:bg-hover"
+          >
+            Spark Flow
+            <ChevronDown className="size-4 text-fg-subtle" />
+          </button>
+        </MenuTrigger>
+        <MenuContent align="start">
+          <MenuItem icon={<House />} onSelect={() => navigate('/')}>
+            Home
+          </MenuItem>
+          <MenuItem icon={<LayoutGrid />} onSelect={() => navigate('/flows')}>
+            All flows
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+      <span className="ml-1.5 h-full w-px bg-line" />
       <input
         aria-label="Flow name"
         value={draft ?? name}

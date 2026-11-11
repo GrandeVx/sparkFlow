@@ -36,7 +36,7 @@ describe('/app-api/flows', () => {
     expect(flow).toMatchObject({ schema: 1, name: 'Fox', rev: 0, nodes: [], edges: [] });
 
     expect(await (await app.request('/app-api/flows')).json()).toEqual([
-      { id: flow.id, name: 'Fox', updatedAt: flow.updatedAt, cover: null },
+      { id: flow.id, name: 'Fox', updatedAt: flow.updatedAt, cover: null, running: false },
     ]);
     expect(await (await app.request(`/app-api/flows/${flow.id}`)).json()).toEqual(flow);
 
@@ -51,6 +51,28 @@ describe('/app-api/flows', () => {
     expect((await app.request(`/app-api/flows/${flow.id}`, { method: 'DELETE' })).status).toBe(204);
     expect(runner.release).toHaveBeenCalledTimes(2);
     expect((await app.request(`/app-api/flows/${flow.id}`)).status).toBe(404);
+  });
+
+  it('duplicates a flow with its generations but without its jobs in flight, and says which flows run', async () => {
+    const source = await store.create('Fox');
+    const pending = { jobId: 'job1', request: { kind: 'scout', params: {} }, submittedAt: new Date().toISOString() };
+    const nodes = [node('a', 'image', { generations: [okGeneration('g', [])], pendingJob: pending }), node('b', 'video')];
+    const edges = [{ id: 'e1', from: { node: 'a' }, to: { node: 'b', port: 'first' } }];
+    await store.update(source.id, (f) => ({ ...f, nodes, edges, viewport: { x: 5, y: 6, zoom: 0.5 } }));
+
+    const res = await app.request(`/app-api/flows/${source.id}/duplicate`, { method: 'POST' });
+    expect(res.status).toBe(201);
+    const copy = (await res.json()) as Flow;
+    expect(copy).toMatchObject({ name: 'Fox copy', rev: 0, edges, viewport: { x: 5, y: 6, zoom: 0.5 } });
+    expect(copy.id).not.toBe(source.id);
+    expect(copy.nodes.map((one) => [one.id, one.generations.length, one.pendingJob])).toEqual([
+      ['a', 1, undefined],
+      ['b', 0, undefined],
+    ]);
+
+    const list = (await (await app.request('/app-api/flows')).json()) as { id: string; running: boolean }[];
+    expect(Object.fromEntries(list.map((one) => [one.id, one.running]))).toEqual({ [source.id]: true, [copy.id]: false });
+    expect((await app.request('/app-api/flows/missing/duplicate', { method: 'POST' })).status).toBe(404);
   });
 
   it('validates bodies and ids', async () => {

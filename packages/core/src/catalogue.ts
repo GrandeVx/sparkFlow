@@ -1,6 +1,7 @@
+import type { LlmProviderView } from './llm';
 import type { NodeType } from './nodes';
 import { modelParam, nodeOptions, type Choice } from './options';
-import type { Capabilities, StudioDiscover, StudioNeed } from './studio';
+import type { Capabilities, StudioDiscover, StudioNeed, StudioSoundState } from './studio';
 
 export type CatalogueEntry = {
   id: string;
@@ -91,4 +92,199 @@ export function modelCatalogue(
     .filter((entry) => entry !== null);
   const entries = [...available, ...others];
   return { param, entries, tags: [...new Set(entries.flatMap((entry) => entry.tags))] };
+}
+
+// The Models page: every model Studio knows, grouped by what it makes, each with its state in plain words.
+
+export type ModelStatus = 'installed' | 'partial' | 'missing' | 'link' | 'convert' | 'running' | 'stopped';
+export type ModelInfo = {
+  id: string;
+  label: string;
+  note?: string;
+  status: ModelStatus;
+  // Studio's reason, when it gives one.
+  detail?: string;
+  sizeGb?: number;
+  licence?: string;
+  // The command Studio shows to install it; only for one that is not installed.
+  install?: string;
+};
+export type ModelGroupId = 'image' | 'video' | 'speech' | 'music' | 'sfx' | 'llm' | 'other';
+export type ModelGroup = { id: ModelGroupId; label: string; models: ModelInfo[] };
+export type CatalogueSources = {
+  caps: Capabilities;
+  discover: StudioDiscover;
+  sound?: StudioSoundState | undefined;
+  providers?: readonly LlmProviderView[] | undefined;
+};
+
+export const statusText: Record<ModelStatus, string> = {
+  installed: 'Installed',
+  partial: 'Partly installed',
+  missing: 'Not installed',
+  link: 'On disk, needs linking',
+  convert: 'Needs converting',
+  running: 'Running',
+  stopped: 'Not running',
+};
+
+// Hard-coded like `enginePrefix`: the word Studio starts each engine's name with (app/discover.py).
+const groupPrefixes: [string, ModelGroupId][] = [
+  ['Picture', 'image'],
+  ['Video', 'video'],
+  ['Voice', 'speech'],
+  ['Music', 'music'],
+  ['Sound', 'sfx'],
+  ['Foley', 'sfx'],
+];
+const groupLabels: Record<ModelGroupId, string> = {
+  image: 'Image',
+  video: 'Video',
+  speech: 'Speech',
+  music: 'Music',
+  sfx: 'Sound effects',
+  llm: 'LLM',
+  other: 'Other',
+};
+const groupOf = (engine: string): ModelGroupId => groupPrefixes.find(([prefix]) => engine.startsWith(prefix))?.[1] ?? 'other';
+
+const needStatus: Record<string, ModelStatus> = { expected: 'installed', found: 'link', 'needs-conversion': 'convert' };
+const statusOf = (need: StudioNeed): ModelStatus => needStatus[need.state] ?? 'missing';
+const normal = (name: string | undefined) => (name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+// "… then run `bash oneshot-setup-spark.sh --sound`." -> the command.
+const commandIn = (text: string) => /`([^`]+)`/.exec(text)?.[1];
+const commandOf = (need: StudioNeed | undefined) => (need?.install?.how === 'first_use' ? undefined : need?.install?.shown);
+
+// Optional fields only when they have a value: the types are exact (exactOptionalPropertyTypes).
+type Extra = Partial<Record<'note' | 'detail' | 'licence' | 'install', string | null | undefined>> & { sizeGb?: number | null | undefined };
+function info(base: Pick<ModelInfo, 'id' | 'label' | 'status'>, extra: Extra): ModelInfo {
+  const kept = Object.entries(extra).filter(
+    ([key, value]) => value != null && value !== '' && (key !== 'install' || base.status !== 'installed'),
+  );
+  return { ...base, ...Object.fromEntries(kept) };
+}
+
+// One model of discover, with the engine's other files: a required one missing makes it partly installed.
+function fromModelNeed(need: StudioNeed & { model: string }, engineNeeds: readonly StudioNeed[], licence?: string): ModelInfo {
+  const missing = engineNeeds.filter((one) => one.model == null && !one.optional && one.state !== 'expected').length;
+  const own = statusOf(need);
+  const status = own === 'installed' && missing > 0 ? 'partial' : own;
+  return info(
+    { id: need.model, label: need.model_metadata?.label ?? need.label, status },
+    {
+      detail: status === 'partial' ? `${missing} file${missing === 1 ? '' : 's'} it needs ${missing === 1 ? 'is' : 'are'} missing` : undefined,
+      sizeGb: need.install?.size_gb,
+      licence,
+      install: commandOf(need),
+    },
+  );
+}
+
+// An engine without a model of its own (Whisper, the LoRA hub): one entry counting its files.
+function fromEngine(engine: string, needs: readonly StudioNeed[]): ModelInfo {
+  const present = needs.filter((one) => one.state === 'expected').length;
+  // None there: "needs linking" or "needs converting" when a part says so.
+  const none = needs.map(statusOf).find((one) => one !== 'missing') ?? 'missing';
+  const status: ModelStatus = present === needs.length ? 'installed' : present === 0 ? none : 'partial';
+  const sizes = needs.flatMap((one) => (one.install?.size_gb == null ? [] : [one.install.size_gb]));
+  return info(
+    { id: engine, label: engine, status },
+    {
+      note: needs.length > 1 ? `${present} of ${needs.length} parts installed` : undefined,
+      sizeGb: sizes.length > 0 ? sizes.reduce((sum, one) => sum + one, 0) : undefined,
+      install: needs.map((one) => (one.state === 'expected' ? undefined : commandOf(one))).find(Boolean),
+    },
+  );
+}
+
+// Every model the Models page shows. Image reuses the picker's catalogue (what Studio offers, then what discover
+// knows is missing); music and sound effects come from their own states, which name engines discover does not
+// list and carry the licences; LLMs from our providers. Groups without a model are left out.
+export function modelGroups({ caps, discover, sound, providers }: CatalogueSources): ModelGroup[] {
+  const byEngine = Map.groupBy(discover.needs, (need) => need.engine);
+  const engineNeeds = (need: StudioNeed) => byEngine.get(need.engine) ?? [];
+  const isModel = (need: StudioNeed): need is StudioNeed & { model: string } => typeof need.model === 'string';
+  const models = (group: ModelGroupId) => discover.needs.filter(isModel).filter((need) => groupOf(need.engine) === group);
+
+  const pictureNeed = (id: string) => models('image').find((need) => need.model === id);
+  const image = (modelCatalogue('image', caps, discover)?.entries ?? []).map((entry) => {
+    const need = pictureNeed(entry.id);
+    // Files there but not offered: modelCatalogue calls it not installed; here it is partly installed.
+    const filed = !entry.installed && need?.state === 'expected';
+    const status: ModelStatus = entry.installed ? 'installed' : filed ? 'partial' : need ? statusOf(need) : 'missing';
+    return info(
+      { id: entry.id, label: entry.label, status },
+      {
+        note: entry.note,
+        detail: filed ? 'Its files are there, but Studio does not offer it' : undefined,
+        sizeGb: entry.sizeGb,
+        install: commandOf(need),
+      },
+    );
+  });
+
+  const video = models('video').map((need) => fromModelNeed(need, engineNeeds(need)));
+  const voiceWhy = caps.voice?.available === false ? caps.voice.why : undefined;
+  const speech = models('speech').map((need) => ({
+    ...fromModelNeed(need, engineNeeds(need), caps.voice?.licence),
+    ...(voiceWhy ? { detail: voiceWhy } : {}),
+  }));
+
+  // Studio cannot run it: its files may still be there, then it is partly installed.
+  const songStatus = (need: StudioNeed | undefined): ModelStatus => {
+    const status = need ? statusOf(need) : 'missing';
+    return status === 'installed' ? 'partial' : status;
+  };
+  // A song engine and the discover model of the same name ("MiniMax-Music3"), which brings its size and command.
+  const songs = Object.entries(caps.music?.engines ?? {}).map(([id, engine]) => {
+    const name = caps.music?.engine_names[id] ?? id;
+    const need = models('music').find((one) => [normal(engine.credit), normal(name)].includes(normal(familyOf(one.engine))));
+    return {
+      need,
+      model: info(
+        { id, label: name, status: engine.available ? 'installed' : songStatus(need) },
+        {
+          detail: engine.available ? undefined : engine.why,
+          sizeGb: need?.install?.size_gb,
+          licence: engine.licence,
+          install: commandOf(need),
+        },
+      ),
+    };
+  });
+  const matched = new Set(songs.map((one) => one.need));
+  const unmatched = models('music').filter((need) => !matched.has(need));
+  const music = [...songs.map((one) => one.model), ...unmatched.map((need) => fromModelNeed(need, engineNeeds(need)))];
+
+  const soundNames: Record<string, string> = { sfx: 'Sound effects', foley: 'Foley' };
+  const sfx = Object.entries(sound?.kinds ?? {}).map(([id, kind]) =>
+    info(
+      { id, label: soundNames[id] ?? id, status: kind.ready ? 'installed' : 'missing' },
+      { detail: kind.ready ? undefined : kind.why, licence: kind.licence, install: commandIn(kind.why) },
+    ),
+  );
+
+  const llm = (providers ?? []).map((one) =>
+    info({ id: one.id, label: one.label, status: one.reachable ? 'running' : 'stopped' }, { note: one.model }),
+  );
+
+  // Engines without a model of their own: every "other" one, and a video or voice one beside the models.
+  const other = [...byEngine]
+    .filter(([engine, needs]) => {
+      const group = groupOf(engine);
+      return group === 'other' || ((group === 'video' || group === 'speech') && !needs.some(isModel));
+    })
+    .map(([engine, needs]) => ({ group: groupOf(engine), model: fromEngine(engine, needs) }));
+  const lone = (group: ModelGroupId) => other.filter((one) => one.group === group).map((one) => one.model);
+
+  const all: [ModelGroupId, ModelInfo[]][] = [
+    ['image', image],
+    ['video', [...video, ...lone('video')]],
+    ['speech', [...speech, ...lone('speech')]],
+    ['music', music],
+    ['sfx', sfx],
+    ['llm', llm],
+    ['other', lone('other')],
+  ];
+  return all.filter(([, list]) => list.length > 0).map(([id, list]) => ({ id, label: groupLabels[id], models: list }));
 }

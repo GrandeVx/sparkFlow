@@ -67,8 +67,12 @@ export function saveNow(keepalive = false): Promise<SaveOutcome> {
   return chain;
 }
 
+// Resolves once the saves asked for so far are done: a flow opened after leaving another sees its last save.
+export const savesSettled = (): Promise<unknown> => chain;
+
 // Saves the flow a moment after each change. On a conflict the server's copy wins; when the server cannot be
-// reached, it retries. Leaving the page saves at once, and asks first while a save is pending or failed.
+// reached, it retries. Leaving the page or the canvas saves at once; leaving the page asks first while a save is
+// pending or failed.
 export function useAutosave() {
   useEffect(() => {
     const unsubscribe = useCanvas.subscribe((state, previous) => {
@@ -90,7 +94,9 @@ export function useAutosave() {
     document.addEventListener('visibilitychange', onHidden);
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
-      clearTimeout(timer);
+      // Leaving the canvas: what waits for the debounce goes now.
+      if (dirty()) void saveNow();
+      else clearTimeout(timer);
       unsubscribe();
       window.removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', onHidden);

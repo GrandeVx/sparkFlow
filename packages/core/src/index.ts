@@ -6,6 +6,7 @@ export * from './connections';
 export * from './flow';
 export * from './inputs';
 export * from './llm';
+export * from './machine';
 export * from './mentions';
 export * from './nodes';
 export * from './options';
