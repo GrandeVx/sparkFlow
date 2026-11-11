@@ -62,6 +62,14 @@ export const nodeTypes = {
   },
   // Required: an Upscale node without a video does not run (adapters/upscale.ts).
   upscale: { inputs: [{ id: 'video', label: 'Video', type: 'video' }], outputs: ['video'] },
+  // The clips in the order and with the trims the node keeps (composition.ts); the soundtrack is a Music node's take.
+  composition: {
+    inputs: [
+      { id: 'clips', label: 'Clips', type: 'video', multi: true },
+      { id: 'soundtrack', label: 'Soundtrack', type: 'audio' },
+    ],
+    outputs: ['video'],
+  },
   text: { inputs: [], outputs: ['text'] },
   upload: { inputs: [], outputs: ['image', 'video', 'audio'] },
 } as const satisfies Record<string, NodeTypeDef>;

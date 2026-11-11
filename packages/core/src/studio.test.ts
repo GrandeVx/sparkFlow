@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { studioActionsSchema, studioJobSchema, studioJobViewSchema, studioStateSchema } from './studio';
+import { studioActionsSchema, studioProbeSchema, studioJobSchema, studioJobViewSchema, studioStateSchema } from './studio';
 
 // Trimmed from real Studio 4.4.1 responses.
 const runningJob = {
@@ -70,5 +70,14 @@ describe('studio schemas', () => {
     const sizeless = Object.fromEntries(Object.entries(upscale).filter(([key]) => !key.startsWith('megapixel')));
     expect(studioActionsSchema.parse({ upscale: sizeless }).upscale).toMatchObject({ ready: true, megapixels: [] });
     expect(studioActionsSchema.parse({ upscale: { ready: 'yes' } }).upscale).toBeUndefined();
+  });
+
+  it('reads /api/probe for a clip and for a song', () => {
+    // The live answers for a render and a music take on the Spark (2026-11-11).
+    const clip = studioProbeSchema.parse({ width: 864, height: 480, frames: '124', duration: 5.167, sound: true });
+    expect(clip).toMatchObject({ width: 864, height: 480, duration: 5.167, sound: true });
+    const song = studioProbeSchema.parse({ width: null, height: null, frames: null, duration: 10.038667, sound: true });
+    expect(song).toMatchObject({ width: null, height: null, duration: 10.038667 });
+    expect(studioProbeSchema.parse({ duration: 'long' }).duration).toBeNull();
   });
 });

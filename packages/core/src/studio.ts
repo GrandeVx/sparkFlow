@@ -90,6 +90,8 @@ export const studioMusicStateSchema = z.looseObject({
   engine: z.string(),
   engine_names: z.record(z.string(), z.string()),
   engines: z.record(z.string(), studioMusicEngineSchema),
+  // How loud a song laid under an export is, in dB (app/music.py); the Composition node's default music level.
+  music_db: z.number().optional().catch(undefined),
 });
 export type StudioMusicState = z.infer<typeof studioMusicStateSchema>;
 
@@ -206,3 +208,14 @@ export const studioSoundStateSchema = z.looseObject({
   kinds: z.record(z.string(), z.looseObject({ ready: z.boolean(), why: z.string(), licence: z.string().optional().catch(undefined) })),
 });
 export type StudioSoundState = z.infer<typeof studioSoundStateSchema>;
+
+// `GET /api/probe?path=` (app/server.py, ffprobe): a clip's pixel size, length in seconds and whether it has a sound
+// stream; null where ffprobe did not say (a song has no size). `frames` comes as a string and is not read.
+const probed = <T extends z.ZodType>(schema: T) => schema.nullish().catch(null);
+export const studioProbeSchema = z.looseObject({
+  width: probed(z.number().int().positive()),
+  height: probed(z.number().int().positive()),
+  duration: probed(z.number().positive()),
+  sound: probed(z.boolean()),
+});
+export type StudioProbe = z.infer<typeof studioProbeSchema>;

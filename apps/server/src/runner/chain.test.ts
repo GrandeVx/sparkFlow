@@ -9,7 +9,7 @@ import type { JobState, StudioClient } from '../studio-client';
 import { createRunner } from './runner';
 
 type FakeJob = JobState & { title: string; request: StudioRequest };
-const output: Record<string, string> = { scout: 'png', edit: 'png', video: 'mp4', voice: 'wav' };
+const output: Record<string, string> = { scout: 'png', edit: 'png', video: 'mp4', voice: 'wav', music: 'wav', export: 'mp4' };
 
 // A Studio whose jobs finish at their first poll: done, or failed for a node named "bad". A node whose name is in
 // `held` stays running until it is let go. Nothing here reaches the real Studio.
@@ -43,6 +43,7 @@ function fakeStudio() {
       return { ok: true };
     },
     file: async () => ({ type: 'image/png', data: new ArrayBuffer(0) }),
+    probe: async () => ({ width: 864, height: 480, duration: 5, sound: true }),
   };
   return {
     client,
@@ -111,6 +112,26 @@ describe('run from here', () => {
     // Each step's new take is selected, replacing the one chosen before.
     expect((await nodeOf('a'))?.selected).toBe('job-1');
     expect((await nodeOf('d'))?.selected).toBe('job-3');
+  });
+
+  it("runs a Composition node on its clip's and its song's fresh takes", async () => {
+    await seed(
+      [node('v', 'video', { prompt: 'runs' }), node('m', 'music', { prompt: 'calm piano' }), node('c', 'composition')],
+      [edge('v', 'c', 'clips'), edge('m', 'c', 'soundtrack')],
+    );
+    expect(await runnerOf().runFrom(flowId, 'v')).toMatchObject({ status: 202, body: { nodes: ['v', 'c'] } });
+    await ended();
+    // The song has no take yet: the composition is refused with the reason, before anything reaches Studio.
+    expect(await states()).toEqual(['v:done', 'c:failed']);
+    await runnerOf().runFrom(flowId, 'm');
+    await ended();
+    expect(await states()).toEqual(['m:done', 'c:done']);
+    const exported = studio.sent().at(-1);
+    expect(exported?.request).toEqual({
+      kind: 'export',
+      params: { clips: [{ path: 'out/job-1.mp4', in: 0, out: 5, duration: 5 }], width: 1920, height: 1080, soundtrack: { take: 'job-2' } },
+    });
+    expect((await nodeOf('c'))?.selected).toBe(exported?.id);
   });
 
   it('runs each node of a diamond once, after both of its upstream nodes', async () => {

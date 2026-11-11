@@ -5,14 +5,16 @@ import {
   studioJobSchema,
   studioJobViewSchema,
   studioMemorySchema,
+  studioProbeSchema,
   studioSoundStateSchema,
   telemetryHistorySchema,
   type Capabilities,
   type LlmProviderView,
   type StudioDiscover,
   type StudioJobView,
+  type StudioProbe,
 } from '@spark-flow/core';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 
 async function get(url: string): Promise<unknown> {
@@ -75,6 +77,20 @@ export function useLlmProviders(): LlmProviderView[] | undefined {
     queryFn: async () => z.array(llmProviderViewSchema).parse(await get('/app-api/llm/providers')),
     refetchInterval: 30_000,
   }).data;
+}
+
+// What ffprobe says of each file, by path; a file not read yet, or that Studio cannot read, is absent. A path names
+// one file for good (Studio writes each output once), so the answer is kept.
+export function useProbes(paths: readonly string[]): Record<string, StudioProbe> {
+  return useQueries({
+    queries: paths.map((path) => ({
+      queryKey: ['studio', 'probe', path],
+      queryFn: async () => studioProbeSchema.parse(await get(`/api/probe?path=${encodeURIComponent(path)}`)),
+      staleTime: Infinity,
+      retry: false,
+    })),
+    combine: (results) => Object.fromEntries(results.flatMap((result, i) => (result.data && paths[i] ? [[paths[i], result.data]] : []))),
+  });
 }
 
 export const fileUrl = (path: string) => `/files/${path.split('/').map(encodeURIComponent).join('/')}`;

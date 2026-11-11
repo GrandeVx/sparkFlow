@@ -35,41 +35,48 @@ const shownValue = (params: Params, name: string) => {
   return typeof value === 'number' || typeof value === 'string' ? String(value) : '';
 };
 
-// A song's length: a slider over Studio's range, empty for Studio's default.
-export function LengthControl({ id, params, spec }: { id: string; params: Params; spec: RangeSpec }) {
+// A song's length (or another number, named by `name` and `label`, in `unit`): a slider over Studio's range, empty for
+// Studio's default, which the button shows when Studio says what it is.
+type SliderProps = { id: string; params: Params; spec: RangeSpec; name?: string; label?: string; unit?: string; step?: number };
+export function LengthControl({ id, params, spec, name = 'seconds', label = 'Length', unit = 's', step = 1 }: SliderProps) {
   const updateNode = useCanvas((state) => state.updateNode);
-  const value = params['seconds'];
-  const seconds = typeof value === 'number' ? value : null;
+  const own = params[name];
+  const value = typeof own === 'number' ? own : null;
+  const shown = value ?? spec.default;
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" aria-label={`Length: ${seconds === null ? "Studio's default" : `${seconds} seconds`}`} className={trigger}>
-          {seconds === null ? 'Auto' : `${seconds}s`}
+        <button type="button" aria-label={`${label}: ${value === null ? "Studio's default" : `${value} ${unit}`}`} className={trigger}>
+          {shown === null ? 'Auto' : `${shown}${unit === 's' ? '' : ' '}${unit}`}
         </button>
       </PopoverTrigger>
       <PopoverContent align="center" className="nodrag flex w-64 flex-col gap-2.5 p-3.5 text-[13px]">
         <span className="flex justify-between">
-          <span className="text-fg-subtle">Length</span>
-          <span className="font-medium tabular-nums">{seconds === null ? "Studio's default" : `${seconds} s`}</span>
+          <span className="text-fg-subtle">{label}</span>
+          <span className="font-medium tabular-nums">{value === null ? "Studio's default" : `${value} ${unit}`}</span>
         </span>
         <input
           type="range"
-          aria-label="Length in seconds"
+          aria-label={`${label} in ${unit === 's' ? 'seconds' : unit}`}
           min={spec.min}
           max={spec.max}
-          step={1}
-          value={seconds ?? spec.min}
-          onChange={(event) => updateNode(id, { params: withValue(params, 'seconds', event.target.value) })}
+          step={step}
+          value={shown ?? spec.min}
+          onChange={(event) => updateNode(id, { params: withValue(params, name, event.target.value) })}
           className="accent-fg"
         />
         <span className="flex justify-between text-xs text-fg-subtle tabular-nums">
-          <span>{spec.min} s</span>
-          {seconds !== null && (
-            <button type="button" onClick={() => updateNode(id, { params: withValue(params, 'seconds', '') })} className="font-medium text-fg-muted hover:text-fg">
+          <span>
+            {spec.min} {unit}
+          </span>
+          {value !== null && (
+            <button type="button" onClick={() => updateNode(id, { params: withValue(params, name, '') })} className="font-medium text-fg-muted hover:text-fg">
               Use default
             </button>
           )}
-          <span>{spec.max} s</span>
+          <span>
+            {spec.max} {unit}
+          </span>
         </span>
       </PopoverContent>
     </Popover>

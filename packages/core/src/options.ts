@@ -170,6 +170,8 @@ function params(type: NodeType, caps: Capabilities, editing: boolean, chosen: Pa
         .toSorted((a, b) => Number(b.value === music?.engine) - Number(a.value === music?.engine));
       return { engine: spec(engines) };
     }
+    // Its size depends on its first clip: exportSizes (composition.ts).
+    case 'composition':
     case 'tts':
     case 'llm':
     case 'text':
@@ -203,6 +205,9 @@ function ranges(type: NodeType, caps: Capabilities, chosen: Params): Record<stri
     const h3 = paramValue(chosen, 'backend', upscaleParams(caps, chosen)['backend']) === 'h3';
     return h3 ? { denoise: { min: 0, max: 0.4, default: 0.1, integer: false } } : {};
   }
+  // Hard-coded: Studio serves no range for the song under an export, only its default (`music_db` of
+  // /api/music/state); its export check refuses a level outside -30 to 0 dB.
+  if (type === 'composition') return { music_db: { min: -30, max: 0, default: caps.music?.music_db ?? null, integer: false } };
   if (type !== 'music') return {};
   const engine = musicEngine(caps, chosen);
   if (engine === undefined) return {};

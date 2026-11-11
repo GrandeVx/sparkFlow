@@ -1,10 +1,13 @@
 import {
+  buildCompositionRequest,
   buildLlmRequest,
   buildRequest,
   inputsHash,
+  resolveInputs,
   runInputs,
   type Flow,
   type FlowNode,
+  type Capabilities,
   type Generation,
   type InputProblem,
   type PendingJob,
@@ -240,6 +243,23 @@ export function createRunner({
     });
   }
 
+  // A Composition node: Studio's export needs each clip's length and refuses a clip without sound, so each clip is
+  // probed first. One Studio cannot read stays unknown, and the adapter says so.
+  async function buildComposition(flow: Flow, node: FlowNode, caps: Capabilities) {
+    const { edges } = resolveInputs(flow, node.id);
+    const paths = [...new Set(edges.flatMap((edge) => (edge.port === 'clips' ? edge.assets : [])).flatMap((asset) => (asset.type === 'video' ? [asset.path] : [])))];
+    const probes = await Promise.all(
+      paths.map(async (path) => {
+        const probe = await studio.probe(path).catch((error: unknown) => {
+          console.error(`[runner] probing ${path} failed:`, error);
+          return undefined;
+        });
+        return [path, probe] as const;
+      }),
+    );
+    return buildCompositionRequest(node, edges, Object.fromEntries(probes), caps);
+  }
+
   const refusal = (problems: InputProblem[]) => fail(400, problems.map((problem) => problem.reason).join('; '), problems);
 
   // An LLM node: no Studio job and no Studio needed, unless it is shown pictures. Nothing is recorded when the LLM
@@ -295,7 +315,7 @@ export function createRunner({
     // A run without a seed of its own gets a fresh one, so each run is a new take.
     const own = node.params['seed'];
     const seeded = own === undefined || own === '' ? { ...node, params: { ...node.params, seed: seed() } } : node;
-    const built = buildRequest(seeded, inputs, caps);
+    const built = node.type === 'composition' ? await buildComposition(flow, node, caps) : buildRequest(seeded, inputs, caps);
     if (!built.ok) return fail(400, built.errors.join('; '));
 
     // Claimed under the flow's lock: of two runs of one node, only one finds no marker. Studio keeps 120 characters

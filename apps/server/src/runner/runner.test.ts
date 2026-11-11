@@ -34,6 +34,11 @@ function fakeStudio() {
       return { ok: true };
     },
     file: async (path) => ({ type: 'image/png', data: new TextEncoder().encode(`png:${path}`).buffer }),
+    // A clip named "silent" has no sound; one named "broken" is not media.
+    probe: async (path) => {
+      if (path.includes('broken')) throw new Error('Studio answered 400 to GET /api/probe');
+      return { width: 864, height: 480, duration: 5.2, sound: !path.includes('silent') };
+    },
   };
   const set = (id: string, change: Partial<FakeJob>) => {
     const job = jobs.get(id);
@@ -110,6 +115,34 @@ describe('runner: a run', () => {
       kind: 'video',
       params: { prompt: 'slow push in', preset: 'small', quality: 'fh8', seconds: 5, seed: 17, preview: true, image: 'scouts/p.png' },
     });
+  });
+
+  it("exports a Composition node's clips with the lengths Studio probed, in the node's order", async () => {
+    const clip = (id: string, file: string) => node(id, 'upload', { name: `Clip ${id}`, asset: { type: 'video', path: `uploads/${file}.mp4` } });
+    await seed([clip('a', 'a'), clip('b', 'b'), node('c', 'composition', { params: { order: 'b,a', 'out:b': 2 } })], [edge('a', 'c', 'clips'), edge('b', 'c', 'clips')]);
+    expect(await runnerOf().run(flowId, 'c')).toMatchObject({ status: 202 });
+    expect(studio.sent[0]).toEqual({
+      kind: 'export',
+      params: {
+        clips: [
+          { path: 'uploads/b.mp4', in: 0, out: 2, duration: 5.2 },
+          { path: 'uploads/a.mp4', in: 0, out: 5.2, duration: 5.2 },
+        ],
+        width: 1920,
+        height: 1080,
+      },
+    });
+  });
+
+  it('refuses, before submitting, a clip without sound and one Studio cannot read', async () => {
+    const clip = (id: string, file: string) => node(id, 'upload', { name: `Clip ${id}`, asset: { type: 'video', path: `uploads/${file}.mp4` } });
+    await seed([clip('a', 'silent'), clip('b', 'broken'), node('c', 'composition')], [edge('a', 'c', 'clips'), edge('b', 'c', 'clips')]);
+    expect(await runnerOf().run(flowId, 'c')).toEqual({
+      status: 400,
+      body: { error: "Clip a's clip has no sound, and Studio's export needs clips with sound; Studio could not read the length of Clip b's clip" },
+    });
+    expect(studio.sent).toEqual([]);
+    expectIdle(await nodeOf('c'));
   });
 
   it('refuses to run with an upstream that has nothing yet, without calling Studio', async () => {

@@ -4,9 +4,11 @@ import {
   studioEditStateSchema,
   studioJobSchema,
   studioMusicStateSchema,
+  studioProbeSchema,
   studioRenderStateSchema,
   studioVoiceStateSchema,
   type Capabilities,
+  type StudioProbe,
   type StudioRequest,
 } from '@spark-flow/core';
 import { z } from 'zod';
@@ -30,6 +32,8 @@ export type StudioClient = {
   cancel(id: string): Promise<{ ok: true } | Refused>;
   // A file under `/files/`, e.g. a picture an LLM node is shown.
   file(path: string): Promise<{ type: string; data: ArrayBuffer }>;
+  // What ffprobe says of a file under Studio's data folder; throws when Studio cannot read it as media.
+  probe(path: string): Promise<StudioProbe>;
 };
 
 // The routes of requests that are not `POST /api/jobs` (see requestTargets).
@@ -116,5 +120,6 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
       if (!res.ok) throw new Error(`Studio answered ${res.status} for /files/${path}`);
       return { type: res.headers.get('content-type') ?? 'application/octet-stream', data: await res.arrayBuffer() };
     },
+    probe: (path) => read(`/api/probe?path=${encodeURIComponent(path)}`, studioProbeSchema),
   };
 }
