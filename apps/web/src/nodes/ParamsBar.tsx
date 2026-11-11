@@ -20,6 +20,7 @@ const paramLabels: Record<string, string> = {
   aspect: 'Aspect',
   preset: 'Size',
   seconds: 'Duration',
+  frames: 'Duration',
   size: 'Size',
   engine: 'Engine',
   provider: 'Model',

@@ -56,4 +56,12 @@ describe('runView', () => {
   it('ignores a poll of another job', () => {
     expect(runView(pending, false, polled({ id: 'other' }), [listed('j2', 'queued')])).toEqual({ state: 'queued', ahead: 0 });
   });
+
+  it("shows a run on an engine of ours from where the engine says it is, never from Studio's jobs", () => {
+    const ltx = { pendingJob: { jobId: 'ltx-1', request: { kind: 'video', target: 'ltx' as const, params: { engine: 'ltx25' } }, submittedAt: '2026-11-10T10:00:00.000Z' } };
+    expect(runView(ltx, false, undefined, jobs)).toEqual({ state: 'starting' });
+    expect(runView(ltx, false, undefined, jobs, { state: 'queued', ahead: 1 })).toEqual({ state: 'queued', ahead: 1 });
+    expect(runView(ltx, false, undefined, jobs, { state: 'running' })).toEqual({ state: 'running', stage: 'rendering', at: 0, of: 0, preview: null });
+    expect(runView(ltx, false, undefined, jobs, { state: 'done' })).toEqual({ state: 'finishing' });
+  });
 });

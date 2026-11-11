@@ -11,10 +11,11 @@ import { videoAdapter } from './video';
 
 export { buildCompositionRequest } from './composition';
 export { buildLlmRequest, llmImageLimit } from './llm';
+export { buildLtxRequest } from './ltx';
 export type { Adapter, Built } from './shared';
 
 // Node types that run a Studio job. Text and Upload nodes only give what they hold; an LLM node runs buildLlmRequest,
-// a Composition node buildCompositionRequest (it needs its clips' lengths, which the runner reads from Studio).
+// a Video node on an LTX engine buildLtxRequest, a Composition node buildCompositionRequest (it needs its clips' lengths, which the runner reads from Studio).
 export const adapters: Partial<Record<NodeType, Adapter>> = {
   image: imageAdapter,
   video: videoAdapter,

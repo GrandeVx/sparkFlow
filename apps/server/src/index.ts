@@ -5,15 +5,17 @@ import type { Server } from 'node:http';
 import path from 'node:path';
 import { createApp } from './app';
 import { loadConfig } from './config';
+import { comfyClient } from './engines/comfy';
+import { engineService } from './engines/routes';
 import { createFlowStore } from './flows/store';
 import { createEntryStore } from './library/store';
 import { createWorkshop, entryNamed } from './library/workshop';
-import { llmClient, loadProviders } from './llm/client';
+import { llmClient, loadServices } from './llm/client';
 import { commandRunner, runCommand } from './llm/command';
-import { llmServices } from './llm/service';
 import { createMixer } from './runner/mix';
 import { ownUploader } from './runner/own';
 import { createRunner } from './runner/runner';
+import { createServices } from './services/service';
 import { studioClient } from './studio-client';
 
 // A config the server cannot start with exits with 78 (EX_CONFIG): systemd does not restart it (see deploy/).
@@ -27,15 +29,19 @@ function start() {
   const config = loadConfig(process.env);
   const store = createFlowStore(config.dataDir);
   const studio = studioClient(config.studioUrl, fetch);
-  const llm = llmClient(loadProviders(config.llmProvidersFile), fetch, studio.file);
-  // The runner gives Studio no work while an LLM loads; the services ask the runner what it has in Studio.
-  const studioBlocked = () => services.loading();
-  // A Composition's mix runs ffmpeg and ffprobe from the server's own PATH, into <DATA_DIR>/media.
+  const file = loadServices(config.llmProvidersFile);
+  const llm = llmClient(file.llm, fetch, studio.file);
+  // The runner gives Studio no work while an LLM loads or a video engine is up; the services ask the runner what it
+  // has in Studio.
+  const studioBlocked = () => services.studioBlocked();
+  // A Composition's mix runs ffmpeg and ffprobe from the server's own PATH, into <DATA_DIR>/media; an engine's clips
+  // are saved there too.
   const mediaDir = path.join(config.dataDir, 'media');
   mkdirSync(mediaDir, { recursive: true });
+  const comfy = comfyClient(file.video, fetch, mediaDir);
   const mix = createMixer({ studioUrl: config.studioUrl, fetch, mediaDir, run: commandRunner(10_000, process.env['PATH']) });
   const toStudio = ownUploader(studio.upload, mediaDir);
-  const runner = createRunner({ store, studio, llm, signal: shutdown.signal, studioBlocked, mix, toStudio });
+  const runner = createRunner({ store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, mix, toStudio });
   // The library's pictures: their own flows (one per entry, under <DATA_DIR>/library) and runner, sharing the store
   // and so its locks.
   const pictures = createFlowStore(path.join(config.dataDir, 'library'));
@@ -46,12 +52,19 @@ function start() {
     workshop: createWorkshop(pictures, pictureRunner),
   };
   const runs = {
-    llmRuns: runner.llmRuns,
-    cancelLlm: runner.cancelLlm,
+    runsOn: runner.runsOn,
+    cancelRunsOn: runner.cancelRunsOn,
     studioActivity: async () => (await runner.studioActivity()) ?? (await pictureRunner.studioActivity()),
   };
-  const services = llmServices({ providers: llm.providers, reachable: llm.reachable, studio, runs, run: runCommand });
-  const app = createApp({ ...config, flows: { store, runner }, library, llm, llmServices: services, mediaDir });
+  // The LLMs and the video engines are started and stopped together: only one of them fits beside Studio.
+  const services = createServices({
+    providers: [...llm.providers, ...comfy.engines.map(engineService)],
+    reachable: (one) => ('engine' in one ? comfy.reachable(one) : llm.reachable(one)),
+    studio,
+    runs,
+    run: runCommand,
+  });
+  const app = createApp({ ...config, flows: { store, runner }, library, llm, llmServices: services, comfy, mediaDir });
   return { config, app, runners: [runner, pictureRunner] };
 }
 

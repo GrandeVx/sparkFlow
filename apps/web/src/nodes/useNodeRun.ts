@@ -1,4 +1,4 @@
-import { useJob } from '../api/studio';
+import { useEngineJob, useJob } from '../api/studio';
 import { useCanvas } from '../canvas/store';
 import type { NodeData } from '../flow/convert';
 import { useRuns } from '../run/runs';
@@ -23,7 +23,10 @@ export function useNodeRun(id: string, data: NodeData): NodeRun {
   const chained = useCanvas((state) => state.meta?.chain?.status === 'running' && state.meta.chain.steps.some((step) => step.node === id));
   const jobs = useLive((state) => state.jobs);
   const job = useJob(data.pendingJob?.jobId);
-  const view = runView(data, starting, job, jobs);
+  const request = data.pendingJob?.request;
+  const engineId = request?.target === 'ltx' ? String(request.params['engine']) : undefined;
+  const engineJob = useEngineJob(engineId, engineId === undefined ? undefined : data.pendingJob?.jobId);
+  const view = runView(data, starting, job, jobs, engineJob);
   const error = refused !== undefined && refused !== data.generations.at(-1)?.error ? refused : undefined;
   return { view, running: view.state !== 'idle', starting, chained, error };
 }

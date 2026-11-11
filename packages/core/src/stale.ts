@@ -36,7 +36,10 @@ export function inputsHash(flow: Flow, nodeId: string, caps?: Capabilities): str
   const ports = Object.entries(inputs).toSorted(([a], [b]) => a.localeCompare(b));
   // Looks only when there are some, so the outputs of nodes without them stay up to date.
   const looks = node.looks === undefined || node.looks.length === 0 ? [] : [node.looks];
-  const fallback = caps && node.type === 'video' ? sizeFallback(caps, node.params) : null;
+  // Not for a node on an engine of ours (its `quality` is not one of Studio's): Studio's limits do not apply to it.
+  const quality = node.params['quality'];
+  const studio = quality === undefined || (caps !== undefined && Object.hasOwn(caps.state.qualities, String(quality)));
+  const fallback = caps && node.type === 'video' && studio ? sizeFallback(caps, node.params) : null;
   const composed = composeBody(flow, nodeId, caps);
   return hash(
     JSON.stringify([

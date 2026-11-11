@@ -1,0 +1,15 @@
+# LTX-2.5 in its own ComfyUI, for Spark Flow's Video node. Install as /etc/systemd/system/spark-flow-ltx.service; not
+# enabled: Spark Flow starts and stops it from the UI (sudo rule in spark-flow-ltx.sudoers), as it does not fit in
+# memory beside Studio's models or the LLM.
+[Unit]
+Description=Spark Flow LTX-2.5 ComfyUI (127.0.0.1:8188)
+After=network-online.target
+
+[Service]
+Type=simple
+User=ascentgx10
+Group=ascentgx10
+WorkingDirectory=/opt/ai/comfyui-ltx25
+ExecStart=/opt/ai/comfyui-ltx25/.venv/bin/python /opt/ai/comfyui-ltx25/main.py --listen 127.0.0.1 --port 8188 --disable-auto-launch --input-directory /srv/ai/spark-flow/ltx/input --output-directory /srv/ai/spark-flow/ltx/output --temp-directory /srv/ai/spark-flow/ltx/temp --user-directory /srv/ai/spark-flow/ltx/user
+Restart=no
+TimeoutStopSec=60

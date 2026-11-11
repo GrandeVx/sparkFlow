@@ -2,10 +2,16 @@ import { z } from 'zod';
 import { idSchema } from './flow';
 
 // A command the server runs as it is, without a shell: the program's absolute path, then its arguments.
-const commandSchema = z
+export const commandSchema = z
   .array(z.string().min(1))
   .min(1)
   .refine((argv) => argv[0]?.startsWith('/') === true, 'a command starts with the absolute path of its program');
+
+// A service's root URL, without a trailing slash, credentials, query or hash.
+export const rootUrlSchema = z
+  .url({ protocol: /^https?$/ })
+  .transform((url) => url.replace(/\/+$/, ''))
+  .refine((url) => !/^https?:\/\/[^/]*@/i.test(url) && !/[?#]/.test(url), 'a baseUrl has no credentials, query or hash');
 
 // An OpenAI-compatible chat server, from the server's config file. `vision`: it takes pictures in a message.
 // `start` and `stop`: how the server starts and stops the service, from the UI; without them it is only used.
@@ -15,11 +21,7 @@ export const llmProviderSchema = z
     id: idSchema,
     label: z.string().min(1),
     // The server's root: `/v1/...` is added to it.
-    baseUrl: z
-      .url({ protocol: /^https?$/ })
-      .transform((url) => url.replace(/\/+$/, ''))
-      .refine((url) => !/^https?:\/\/[^/]*@/i.test(url) && !/[?#]/.test(url), 'a baseUrl has no credentials, query or hash')
-      .refine((url) => !/^https?:\/\/[^/]+\/(.*\/)?v1$/i.test(url), 'a baseUrl ends before /v1, which is added to it'),
+    baseUrl: rootUrlSchema.refine((url) => !/^https?:\/\/[^/]+\/(.*\/)?v1$/i.test(url), 'a baseUrl ends before /v1, which is added to it'),
     model: z.string().min(1),
     vision: z.boolean(),
     start: commandSchema.optional(),

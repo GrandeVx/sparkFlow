@@ -29,16 +29,16 @@ export type ServiceControl = {
   error: string | null;
 };
 
-// Starting and stopping a provider's service, each after a confirmation that says what it does. A stop the server
-// refuses because our LLM nodes are writing answers asks again, and then cuts them off.
-export function useServiceControl(provider: LlmProviderView | undefined): ServiceControl {
+// Starting and stopping a provider's service (or a video engine's, `engine`), each after a confirmation that says
+// what it does. A stop the server refuses because our nodes are running on it asks again, and then cuts them off.
+export function useServiceControl(provider: Pick<LlmProviderView, 'id' | 'label'> | undefined, engine = false): ServiceControl {
   const service = useLlmService();
   const [asking, setAsking] = useState<Asking | null>(null);
   const [error, setError] = useState<string | null>(null);
   const send = (action: 'start' | 'stop', force = false) => {
     if (provider === undefined) return;
     service.mutate(
-      { id: provider.id, action, force },
+      { id: provider.id, action, force, engine },
       {
         onSuccess: (outcome) => {
           if (outcome.ok) return setError(null);
@@ -49,16 +49,18 @@ export function useServiceControl(provider: LlmProviderView | undefined): Servic
       },
     );
   };
-  const label = provider?.label ?? 'the LLM';
+  const label = provider?.label ?? (engine ? 'the video engine' : 'the LLM');
   const words = {
     start: {
       title: `Start ${label}?`,
-      detail: `Studio first unloads the models it has cached and is not using, so the next image or video run loads them again. Loading ${label} takes several minutes, and while it is loaded, images and video may not fit in memory.`,
+      detail: engine
+        ? `Studio first unloads the models it has cached and is not using. Loading ${label} takes about a minute, and while it is loaded, Studio cannot generate and the LLM cannot start.`
+        : `Studio first unloads the models it has cached and is not using, so the next image or video run loads them again. Loading ${label} takes several minutes, and while it is loaded, images and video may not fit in memory.`,
       action: 'Start',
     },
     stop: {
       title: `Stop ${label}?`,
-      detail: `This frees the memory ${label} holds, for Studio. Any answer it is writing now is cut off.`,
+      detail: `This frees the memory ${label} holds, for Studio. ${engine ? 'Any clip it is rendering now is cut off.' : 'Any answer it is writing now is cut off.'}`,
       action: 'Stop',
     },
     force: { title: `Stop ${label} anyway?`, detail: '', action: 'Stop anyway' },

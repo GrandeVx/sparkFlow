@@ -8,7 +8,7 @@ import { createApp } from '../app';
 import { createFlowStore, type FlowStore } from '../flows/store';
 import { createRunner } from '../runner/runner';
 import type { StudioClient } from '../studio-client';
-import { imageBytesLimit, llmClient, loadProviders, withoutThinking } from './client';
+import { imageBytesLimit, llmClient, loadServices, withoutThinking } from './client';
 
 const qwen: LlmProvider = { id: 'qwen38', label: 'Qwen3.8 Flash Next', baseUrl: 'http://llm.test:8888', model: 'qwen3.8-flash-next', vision: true };
 const blind: LlmProvider = { id: 'small', label: 'Small', baseUrl: 'http://small.test', model: 'small-1', vision: false };
@@ -122,15 +122,15 @@ describe('LLM client', () => {
   });
 
   it('reads the provider file: the example, none, or a refusal of a bad one', async () => {
-    expect(loadProviders(path.join(import.meta.dirname, '../../llm-providers.example.json'))).toEqual([
+    expect(loadServices(path.join(import.meta.dirname, '../../llm-providers.example.json')).llm).toEqual([
       { id: 'qwen38', label: 'Qwen3.8 Flash Next', baseUrl: 'http://127.0.0.1:8888', model: 'qwen3.8-flash-next', vision: true },
     ]);
     const dir = await mkdtemp(path.join(tmpdir(), 'spark-flow-llm-'));
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect(loadProviders(path.join(dir, 'missing.json'))).toEqual([]);
+    expect(loadServices(path.join(dir, 'missing.json')).llm).toEqual([]);
     const refused = async (baseUrl: string) => {
       await writeFile(path.join(dir, 'bad.json'), JSON.stringify([{ ...qwen, baseUrl }]));
-      return () => loadProviders(path.join(dir, 'bad.json'));
+      return () => loadServices(path.join(dir, 'bad.json')).llm;
     };
     expect(await refused('ftp://llm.test')).toThrow(/Invalid LLM provider file .*bad\.json/);
     expect(await refused('http://user:secret@llm.test')).toThrow(/no credentials, query or hash/);
@@ -139,7 +139,7 @@ describe('LLM client', () => {
     expect(await refused('http://llm.test:8888/v1/')).toThrow(/ends before \/v1/);
     const commands = async (extra: Record<string, unknown>) => {
       await writeFile(path.join(dir, 'bad.json'), JSON.stringify([{ ...qwen, ...extra }]));
-      return () => loadProviders(path.join(dir, 'bad.json'));
+      return () => loadServices(path.join(dir, 'bad.json')).llm;
     };
     expect(await commands({ start: 'systemctl start x', stop: ['/bin/true'] })).toThrow(/Invalid LLM provider file/);
     expect(await commands({ start: ['systemctl', 'start'], stop: ['/bin/true'] })).toThrow(/absolute path/);
@@ -152,16 +152,36 @@ describe('LLM client', () => {
     expect((await commands({ start: ['/bin/true'], stop: ['/bin/true'], unit: 'qwen38-flash-supervisor.service' }))()).toMatchObject([
       { unit: 'qwen38-flash-supervisor.service' },
     ]);
-    expect(loadProviders(path.join(import.meta.dirname, '../../../../deploy/llm-providers.spark.json'))).toMatchObject([
-      { id: 'qwen38', start: ['/usr/bin/docker', 'start', 'qwen38-flash-next-tf-fp4-ab'], stop: ['/usr/bin/docker', 'stop', '-t', '30', 'qwen38-flash-next-tf-fp4-ab'] },
-    ]);
+    expect(loadServices(path.join(import.meta.dirname, '../../../../deploy/llm-providers.spark.json'))).toMatchObject({
+      llm: [{ id: 'qwen38', start: ['/usr/bin/docker', 'start', 'qwen38-flash-next-tf-fp4-ab'], stop: ['/usr/bin/docker', 'stop', '-t', '30', 'qwen38-flash-next-tf-fp4-ab'] }],
+      video: [
+        {
+          id: 'ltx25',
+          baseUrl: 'http://127.0.0.1:8188',
+          health: '/system_stats',
+          start: ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'start', 'spark-flow-ltx.service'],
+          stop: ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'stop', 'spark-flow-ltx.service'],
+          startTimeoutSec: 120,
+        },
+      ],
+    });
+    // The object form: engines need their commands, and no id is used twice.
+    const file = async (json: unknown) => {
+      await writeFile(path.join(dir, 'bad.json'), JSON.stringify(json));
+      return () => loadServices(path.join(dir, 'bad.json'));
+    };
+    const ltx = { id: 'ltx25', label: 'LTX-2.5', baseUrl: 'http://127.0.0.1:8188', health: '/system_stats', start: ['/bin/true'], stop: ['/bin/true'] };
+    expect((await file({ video: [ltx] }))()).toEqual({ llm: [], video: [ltx] });
+    expect(await file({ video: [{ ...ltx, start: undefined }] })).toThrow(/Invalid LLM provider file/);
+    expect(await file({ video: [{ ...ltx, health: 'system_stats' }] })).toThrow(/a health path starts with \//);
+    expect(await file({ llm: [{ ...qwen, id: 'ltx25' }], video: [ltx] })).toThrow(/service ids repeat/);
     expect((await commands({ start: ['/bin/true'], stop: ['/bin/false', 'x'], startTimeoutSec: 60 }))()).toMatchObject([
       { start: ['/bin/true'], stop: ['/bin/false', 'x'], startTimeoutSec: 60 },
     ]);
-    expect(loadProviders(path.join(dir, 'missing.json'))).toEqual([]);
+    expect(loadServices(path.join(dir, 'missing.json')).llm).toEqual([]);
     expect((await refused('http://llm.test/api'))()).toMatchObject([{ baseUrl: 'http://llm.test/api' }]);
     await writeFile(path.join(dir, 'broken.json'), '[{');
-    expect(() => loadProviders(path.join(dir, 'broken.json'))).toThrow(/^Invalid LLM provider file .*broken\.json: /);
+    expect(() => loadServices(path.join(dir, 'broken.json')).llm).toThrow(/^Invalid LLM provider file .*broken\.json: /);
   });
 });
 
@@ -250,12 +270,12 @@ describe('runner: an LLM node', () => {
   it("counts and cancels a provider's requests in flight, for a stop of the service", async () => {
     const runner = runnerWith(openai({ hold: true }));
     await runner.run(flowId, 'l');
-    expect([runner.llmRuns('qwen38'), runner.llmRuns('small')]).toEqual([1, 0]);
-    runner.cancelLlm('small');
-    expect(runner.llmRuns('qwen38')).toBe(1);
-    runner.cancelLlm('qwen38');
+    expect([runner.runsOn('qwen38'), runner.runsOn('small')]).toEqual([1, 0]);
+    runner.cancelRunsOn('small');
+    expect(runner.runsOn('qwen38')).toBe(1);
+    runner.cancelRunsOn('qwen38');
     await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('cancelled'));
-    expect(runner.llmRuns('qwen38')).toBe(0);
+    expect(runner.runsOn('qwen38')).toBe(0);
   });
 
   it('lists providers with whether each answers, without their address', async () => {

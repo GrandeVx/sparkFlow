@@ -3,9 +3,9 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app';
 import type { StudioClient } from '../studio-client';
-import type { CommandResult, CommandRunner } from './command';
-import type { LlmClient } from './client';
-import { llmServices } from './service';
+import type { LlmClient } from '../llm/client';
+import type { CommandResult, CommandRunner } from '../llm/command';
+import { createServices, type Service } from './service';
 
 const startArgv = ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'restart', 'qwen38-flash-supervisor.service'];
 const stopArgv = ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'start', 'qwen38-flash-stop.service'];
@@ -88,12 +88,12 @@ const studio: Pick<StudioClient, 'jobs' | 'releaseMemory'> = {
     return { ok: true };
   },
 };
-const make = (over: Partial<Parameters<typeof llmServices>[0]> = {}) =>
-  llmServices({
+const make = (over: Partial<Parameters<typeof createServices<LlmProvider>>[0]> = {}) =>
+  createServices<LlmProvider>({
     providers: [qwen, plain],
     reachable: async () => up,
     studio,
-    runs: { llmRuns: () => inFlight, cancelLlm: (id) => (cancelled = [...cancelled, id]), studioActivity: async () => activity },
+    runs: { runsOn: () => inFlight, cancelRunsOn: (id) => (cancelled = [...cancelled, id]), studioActivity: async () => activity },
     run: commands.run,
     clock,
     pollMs: 5000,
@@ -165,7 +165,7 @@ describe('LLM services', () => {
       const refused = await make().start('qwen38');
       expect(refused.status, status).toBe(409);
       expect(refused.body, status).toEqual({
-        error: `Studio is busy with "Portrait" (${status || 'status unknown'}): start the LLM once Studio is idle`,
+        error: `Studio is busy with "Portrait" (${status || 'status unknown'}): start Qwen3.8 once Studio is idle`,
       });
     }
     expect(released).toBe(0);
@@ -174,7 +174,7 @@ describe('LLM services', () => {
 
   it('refuses to start while our runner has work in Studio, or Studio cannot be asked or its memory released', async () => {
     activity = 'The flow "M2 check" has a run in Studio';
-    expect((await make().start('qwen38')).body).toEqual({ error: 'The flow "M2 check" has a run in Studio: start the LLM once it has finished' });
+    expect((await make().start('qwen38')).body).toEqual({ error: 'The flow "M2 check" has a run in Studio: start Qwen3.8 once it has finished' });
     activity = null;
     const down = make({ studio: { ...studio, jobs: () => Promise.reject(new TypeError('fetch failed')) } });
     expect((await down.start('qwen38')).status).toBe(409);
@@ -212,14 +212,14 @@ describe('LLM services', () => {
 
   it('keeps Studio waiting while a start is checked or followed, not once it runs', async () => {
     const services = make();
-    expect(await services.loading()).toBeNull();
+    expect(await services.studioBlocked()).toBeNull();
     await services.start('qwen38');
-    expect(await services.loading()).toBe(
+    expect(await services.studioBlocked()).toBe(
       'Qwen3.8 is loading into memory, so Studio cannot run now: wait until it has loaded, then stop it to free the memory',
     );
     up = true;
     await clock.advance(5000);
-    expect(await services.loading()).toBeNull();
+    expect(await services.studioBlocked()).toBeNull();
   });
 
   it('stops: runs the stop command, is stopping, then stopped once it no longer answers', async () => {
@@ -300,11 +300,11 @@ describe('LLM services with a systemd unit', () => {
     // Our command is killed (it only waits), the service is still loading.
     expect(commands.calls()[0]?.aborted()).toBe(true);
     expect(await state(services, unitQwen)).toBe('starting');
-    expect(await services.loading()).not.toBeNull();
+    expect(await services.studioBlocked()).not.toBeNull();
     commands.state.unit = 'failed';
     await clock.advance(5000);
     expect(await services.view(unitQwen, false)).toMatchObject({ state: 'failed', error: 'Qwen3.8 did not answer within 10 min' });
-    expect(await services.loading()).toBeNull();
+    expect(await services.studioBlocked()).toBeNull();
   });
 
   it('does not fail on a failed command while the unit is activating, and runs once it answers', async () => {
@@ -323,7 +323,7 @@ describe('LLM services with a systemd unit', () => {
     commands.state.unit = 'activating';
     const services = withUnit();
     expect(await state(services, unitQwen)).toBe('starting');
-    expect(await services.loading()).not.toBeNull();
+    expect(await services.studioBlocked()).not.toBeNull();
     expect((await services.start('qwen38')).status).toBe(202);
     expect(await services.stop('qwen38', true)).toEqual({
       status: 409,
@@ -394,5 +394,68 @@ describe('LLM service routes', () => {
     expect((await app.request('/app-api/llm/providers/qwen38/stop', { method: 'POST', body: '{"force":"yes"}' })).status).toBe(400);
     expect((await app.request('/app-api/llm/providers/qwen38/stop', { method: 'POST', body: 'not json' })).status).toBe(400);
     expect((await app.request('/app-api/llm/providers/qwen38/stop', { method: 'POST' })).status).toBe(202);
+  });
+});
+
+describe('an LLM and a video engine', () => {
+  const ltxStart = ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'start', 'spark-flow-ltx.service'];
+  const ltx: Service = { id: 'ltx25', label: 'LTX-2.5', start: ltxStart, stop: ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'stop', 'spark-flow-ltx.service'], startTimeoutSec: 120, engine: true };
+  // Which of the two answers.
+  let answering: Set<string>;
+  const both = () => createServices<Service>({ ...base(), providers: [qwen, ltx], reachable: async (one) => answering.has(one.id) });
+  const base = () => ({
+    studio,
+    runs: { runsOn: () => inFlight, cancelRunsOn: (id: string) => (cancelled = [...cancelled, id]), studioActivity: async () => activity },
+    run: commands.run,
+    clock,
+    pollMs: 5000,
+  });
+  beforeEach(() => (answering = new Set()));
+
+  it('starts the engine like an LLM: Studio idle, its idle memory released, its command run', async () => {
+    const services = both();
+    expect((await services.start('ltx25')).status).toBe(202);
+    expect(released).toBe(1);
+    expect(commands.calls().map((call) => [call.argv, call.timeoutMs])).toEqual([[ltxStart, 120_000]]);
+    expect(await services.studioBlocked()).toBe(
+      'LTX-2.5 is loading into memory, so Studio cannot run now: wait until it has loaded, then stop it to free the memory',
+    );
+  });
+
+  it('refuses to start one while the other is loading or running, and starts nothing', async () => {
+    const services = both();
+    await services.start('ltx25');
+    expect(await services.start('qwen38')).toEqual({ status: 409, body: { error: 'LTX-2.5 is loading: stop it before starting Qwen3.8, as both do not fit in memory' } });
+    answering = new Set(['ltx25']);
+    await clock.advance(5000);
+    expect((await services.start('qwen38')).body).toEqual({ error: 'LTX-2.5 is running: stop it before starting Qwen3.8, as both do not fit in memory' });
+    // An LLM started outside our UI counts too.
+    const other = both();
+    answering = new Set(['qwen38']);
+    expect((await other.start('ltx25')).body).toEqual({ error: 'Qwen3.8 is running: stop it before starting LTX-2.5, as both do not fit in memory' });
+    expect(argvs()).toEqual([ltxStart]);
+    expect(released).toBe(1);
+  });
+
+  it('keeps Studio waiting while the engine is loaded, not only while it loads; an LLM that runs does not', async () => {
+    const services = both();
+    answering = new Set(['qwen38']);
+    expect(await services.studioBlocked()).toBeNull();
+    answering = new Set(['ltx25']);
+    expect(await services.studioBlocked()).toBe('LTX-2.5 is loaded, so Studio cannot run now: stop it on a Video node to free the memory');
+    answering = new Set();
+    expect(await services.studioBlocked()).toBeNull();
+  });
+
+  it("refuses a stop while Video nodes render on it, unless forced, which cancels them", async () => {
+    answering = new Set(['ltx25']);
+    inFlight = 1;
+    const services = both();
+    expect(await services.stop('ltx25', false)).toEqual({
+      status: 409,
+      body: { error: 'A Video node is rendering with LTX-2.5: stopping it cuts it off', runs: 1 },
+    });
+    expect((await services.stop('ltx25', true)).status).toBe(202);
+    expect(cancelled).toEqual(['ltx25']);
   });
 });

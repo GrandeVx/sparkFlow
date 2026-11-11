@@ -1,6 +1,7 @@
 import {
   buildCompositionRequest,
   buildLlmRequest,
+  buildLtxRequest,
   buildRequest,
   composeBody,
   givesOnly,
@@ -16,14 +17,18 @@ import {
   type InputProblem,
   type PendingJob,
   type Submitting,
+  type VideoEngine,
+  videoEngineOf,
 } from '@spark-flow/core';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { ComfyClient } from '../engines/comfy';
 import type { FlowStore } from '../flows/store';
 import type { LlmClient } from '../llm/client';
 import { submitTimeout, type StudioClient } from '../studio-client';
 import { activeChain, createChains } from './chain';
+import { ltxJobId, ltxRuns } from './ltx';
 import type { Mixer } from './mix';
 import { ownPaths, withStudioPaths } from './own';
 import { ageMs, finished, generation, inFlight, knownStatuses, nodeIn, now, withNode } from './results';
@@ -43,9 +48,9 @@ export type Runner = {
   reattach(): Promise<void>;
   // Cancels the Studio jobs of nodes a save or a delete removed.
   release(nodes: readonly FlowNode[]): Promise<void>;
-  // The LLM requests being answered by a provider, and cancelling them all (before the provider is stopped).
-  llmRuns(providerId: string): number;
-  cancelLlm(providerId: string): void;
+  // Our runs on a service (an LLM's answers, an engine's clips), and cancelling them all (before it is stopped).
+  runsOn(serviceId: string): number;
+  cancelRunsOn(serviceId: string): void;
   // What of ours is in Studio or on its way there (a pending job, a submit, a running chain), in words; null if none.
   studioActivity(): Promise<string | null>;
 };
@@ -55,6 +60,8 @@ type RunnerOptions = {
   studio: StudioClient;
   // Absent: LLM nodes do not run.
   llm?: LlmClient;
+  // The video engines of ours (LTX-2.5); absent, a Video node runs on Studio only.
+  comfy?: ComfyClient;
   pollMs?: number;
   // A job without a result after this long is recorded as an error, and cancelled in Studio.
   maxPendingMs?: number;
@@ -65,7 +72,7 @@ type RunnerOptions = {
   token?: () => string;
   // Stops following jobs once aborted (tests; a server shutting down).
   signal?: AbortSignal;
-  // Why Studio must not be given work now (an LLM is loading into memory), or null.
+  // Why Studio must not be given work now (an LLM is loading into memory, an engine is loaded), or null.
   studioBlocked?: () => Promise<string | null>;
   // What a flow is called in studioActivity's words: `The flow "Fox"` unless said otherwise (a library entry's).
   named?: (flow: Flow) => string;
@@ -89,6 +96,7 @@ export function createRunner({
   store,
   studio,
   llm,
+  comfy,
   pollMs = 1500,
   maxPendingMs = 24 * 60 * 60 * 1000,
   lookupForMs = submitTimeout + 30_000,
@@ -254,9 +262,17 @@ export function createRunner({
     });
   }
 
+  // Runs on an engine of ours (runner/ltx.ts).
+  const ltx = comfy && ltxRuns({ comfy, record, once, pollMs, maxPendingMs, signal });
+  const followLtx = (flowId: string, nodeId: string, pending: PendingJob) =>
+    ltx === undefined
+      ? void record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'error', [], 'No video engine is configured on the server'))
+      : ltx.follow(flowId, nodeId, pending);
+
   const resume = (flowId: string, nodeId: string, pending: PendingJob) => {
     if (pending.mixing !== undefined) once(pending.jobId, () => mixNow(flowId, nodeId, pending));
     else if (pending.request.target === 'llm') ask(flowId, nodeId, pending, true);
+    else if (pending.request.target === 'ltx') followLtx(flowId, nodeId, pending);
     else track(flowId, nodeId, pending);
   };
 
@@ -385,6 +401,44 @@ export function createRunner({
     return { status: 202, body: { job: pending.jobId } };
   }
 
+  // A Video node on an engine of ours: no Studio job and no Studio needed. The run is recorded under the prompt id we
+  // give ComfyUI before it is sent, so it is followed after a restart whatever happened to the answer.
+  async function startLtx(flow: Flow, nodeId: string, chainId: string | undefined, engine: VideoEngine): Promise<RunnerResult> {
+    if (comfy === undefined) return fail(503, 'No video engine is configured on the server');
+    const { node, inputs, problems } = runInputs(flow, nodeId);
+    if (node === undefined) return fail(404, 'No such flow or node');
+    const ports = resolveInputs(flow, nodeId).edges.map((edge) => edge.port);
+    const own = node.params['seed'];
+    const seeded = own === undefined || own === '' ? { ...node, params: { ...node.params, seed: seed() } } : node;
+    const built = buildLtxRequest(seeded, inputs, engine, ports);
+    // What LTX cannot use comes before what is missing upstream: it says what to change.
+    if (!built.ok) return fail(400, built.errors.join('; '));
+    if (problems.length > 0) return refusal(problems);
+    if (!(await comfy.reachable(engine))) return fail(503, `${engine.label} is not running`);
+    const pending: PendingJob = {
+      jobId: ltxJobId(randomUUID()),
+      request: built.request,
+      submittedAt: now(),
+      inputsHash: inputsHash(flow, nodeId),
+      ...(chainId === undefined ? {} : { chain: chainId }),
+    };
+    const claimed = await store.update(flow.id, (current) =>
+      withNode(current, nodeId, (one) => (claimable(current, one, chainId) ? { ...one, pendingJob: pending } : one)),
+    );
+    if (nodeIn(claimed, nodeId)?.pendingJob?.jobId !== pending.jobId) return busy(claimed, nodeId);
+    const submitted = await ltx?.submit(engine, pending).catch((error: unknown) => {
+      console.error(`[runner] submitting to ${engine.label} got no clear answer:`, error);
+      return null;
+    });
+    if (submitted && !submitted.ok) {
+      await record(flow.id, nodeId, pending, generation(pending.jobId, pending.request, 'error', [], submitted.error));
+      return fail(ours(submitted.status), submitted.error);
+    }
+    // Taken, or no clear answer: the follower finds the run in the engine's queue or history, or says it is not there.
+    followLtx(flow.id, nodeId, pending);
+    return { status: 202, body: { job: pending.jobId } };
+  }
+
   // `chainId`: the chain this run is a step of; without one, a node of a running chain is refused.
   async function start(flowId: string, nodeId: string, chainId?: string): Promise<RunnerResult> {
     const flow = await store.get(flowId);
@@ -393,6 +447,8 @@ export function createRunner({
     if (givesOnly(stored.type)) return fail(400, `A ${stored.type} node gives what it holds and does not run; "Run from here" runs what it feeds`);
     if (!claimable(flow, stored, chainId)) return busy(flow, nodeId);
     if (stored.type === 'llm') return startLlm(flow, nodeId, chainId);
+    const engine = stored.type === 'video' ? videoEngineOf(stored.params, comfy?.engines) : undefined;
+    if (engine !== undefined) return startLtx(flow, nodeId, chainId, engine);
     const caps = await studio.capabilities().catch((error: unknown) => {
       console.error('[runner] reading Studio capabilities failed:', error);
       return null;
@@ -471,6 +527,17 @@ export function createRunner({
       else asked.controller.abort();
       return { status: 202, body: { job: pending.jobId } };
     }
+    if (pending.request.target === 'ltx') {
+      followLtx(flowId, nodeId, pending);
+      const cancelled = await ltx?.cancel(pending).then(
+        () => true,
+        (error: unknown) => {
+          console.error(`[runner] cancelling ${pending.jobId} failed:`, error);
+          return false;
+        },
+      );
+      return cancelled === false ? fail(502, 'The video engine is unreachable') : { status: 202, body: { job: pending.jobId } };
+    }
     if (pending.mixing !== undefined) {
       const mixing = mixes.get(pending.jobId);
       if (mixing === undefined) await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'cancelled'));
@@ -538,6 +605,10 @@ export function createRunner({
             mixes.get(node.pendingJob.jobId)?.abort();
             continue;
           }
+          if (node.pendingJob?.request.target === 'ltx') {
+            await ltx?.cancel(node.pendingJob);
+            continue;
+          }
           const jobId =
             node.pendingJob?.jobId ?? (title === undefined ? undefined : (await studio.jobs()).find((job) => job.title === title)?.id);
           if (jobId !== undefined) await cancelQuietly(jobId, 'its node was removed');
@@ -547,17 +618,18 @@ export function createRunner({
       }
     },
 
-    llmRuns: (providerId) => [...asking.values()].filter((one) => one.provider === providerId).length,
+    runsOn: (serviceId) => [...asking.values()].filter((one) => one.provider === serviceId).length + (ltx?.runsOn(serviceId) ?? 0),
 
-    cancelLlm(providerId) {
-      for (const one of asking.values()) if (one.provider === providerId) one.controller.abort();
+    cancelRunsOn(serviceId) {
+      for (const one of asking.values()) if (one.provider === serviceId) one.controller.abort();
+      ltx?.cancelOn(serviceId);
     },
 
     async studioActivity() {
       for (const { id } of await store.list()) {
         const flow = await store.get(id);
         const studioRun = flow?.nodes.some(
-          (node) => node.submitting !== undefined || (node.pendingJob !== undefined && node.pendingJob.request.target !== 'llm' && node.pendingJob.mixing === undefined),
+          (node) => node.submitting !== undefined || (node.pendingJob !== undefined && !['llm', 'ltx'].includes(node.pendingJob.request.target ?? '') && node.pendingJob.mixing === undefined),
         );
         if (flow && (studioRun || flow.chain?.status === 'running')) {
           return `${named(flow)} has ${studioRun ? 'a run in Studio' : 'a "Run from here" in progress'}`;

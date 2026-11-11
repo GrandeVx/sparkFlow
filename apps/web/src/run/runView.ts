@@ -1,4 +1,4 @@
-import type { FlowNode, StudioJobList, StudioJobView } from '@spark-flow/core';
+import type { EngineJob, FlowNode, StudioJobList, StudioJobView } from '@spark-flow/core';
 import { fileUrl } from '../api/studio';
 
 export type RunView =
@@ -22,15 +22,22 @@ function aheadOf(id: string, jobs: StudioJobList): number | null {
 }
 
 // What a node's run looks like, from the node's runner fields, a run request in flight (`starting`), the job as
-// last polled and the job list of Studio's event stream.
+// last polled and the job list of Studio's event stream; for a run on an engine of ours, where `engine` says it is.
 export function runView(
   node: Pick<FlowNode, 'pendingJob' | 'submitting'>,
   starting: boolean,
   job: StudioJobView | undefined,
   jobs: StudioJobList,
+  engine?: EngineJob,
 ): RunView {
   const id = node.pendingJob?.jobId;
   if (id === undefined) return starting || node.submitting !== undefined ? { state: 'starting' } : { state: 'idle' };
+  // The engine tells no steps: a running clip shows only that it renders.
+  if (node.pendingJob?.request.target === 'ltx') {
+    if (engine?.state === 'queued') return { state: 'queued', ahead: engine.ahead };
+    if (engine?.state === 'running') return { state: 'running', stage: 'rendering', at: 0, of: 0, preview: null };
+    return engine?.state === 'done' ? { state: 'finishing' } : { state: 'starting' };
+  }
   // Studio's export is done; our server mixes its sound.
   if (node.pendingJob?.mixing !== undefined) return { state: 'running', stage: 'mixing the audio', at: 0, of: 0, preview: null };
   const listed = jobs.find((one) => one.id === id);

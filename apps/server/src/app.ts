@@ -1,6 +1,8 @@
-import { characterSchema, placeSchema, type Character, type Place } from '@spark-flow/core';
+import { characterSchema, placeSchema, type Character, type LlmProvider, type Place } from '@spark-flow/core';
 import { Hono } from 'hono';
 import { studioRoutes } from './allowlist';
+import type { ComfyClient } from './engines/comfy';
+import { engineRoutes, type EngineService } from './engines/routes';
 import { flowRoutes } from './flows/routes';
 import type { FlowStore } from './flows/store';
 import { requestGuard } from './guard';
@@ -11,10 +13,10 @@ import type { EntryStore } from './library/store';
 import type { Workshop } from './library/workshop';
 import type { LlmClient } from './llm/client';
 import { llmRoutes } from './llm/routes';
-import type { LlmServices } from './llm/service';
 import { memoryRelease } from './memory';
 import { studioProxy } from './proxy';
 import type { Runner } from './runner/runner';
+import type { Services } from './services/service';
 import { webApp } from './static';
 
 type AppOptions = {
@@ -26,15 +28,17 @@ type AppOptions = {
   // The library of characters and places, and the making of their pictures.
   library?: { characters: EntryStore<Character>; places: EntryStore<Place>; workshop: Workshop };
   llm?: LlmClient;
-  // Starts and stops the LLM services that have commands.
-  llmServices?: LlmServices;
+  // Starts and stops the LLM services that have commands, and the video engines.
+  llmServices?: Services<LlmProvider | EngineService>;
+  // The video engines (LTX-2.5), listed and started at /app-api/engines.
+  comfy?: ComfyClient;
   // The built web app, served for every path that is not the API's; none in dev, where Vite serves it.
   webDir?: string | undefined;
   // Our own files (a mixed Composition), served at /app-api/media/<name>.
   mediaDir?: string;
 };
 
-export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, webDir, mediaDir }: AppOptions): Hono {
+export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, webDir, mediaDir }: AppOptions): Hono {
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
@@ -44,6 +48,7 @@ export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flo
     app.route('/app-api/places', libraryRoutes('place', library.places, placeSchema, library.workshop));
   }
   if (llm) app.route('/app-api/llm', llmRoutes(llm, llmServices));
+  if (comfy && llmServices) app.route('/app-api/engines', engineRoutes(comfy, llmServices));
   app.post('/app-api/memory/release', memoryRelease(studioUrl, fetchFn));
   if (mediaDir !== undefined) app.get('/app-api/media/:name', mediaFiles(mediaDir));
 

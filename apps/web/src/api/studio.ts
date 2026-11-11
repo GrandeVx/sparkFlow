@@ -1,5 +1,6 @@
 import {
   capabilitiesSchema,
+  engineJobSchema,
   limiter,
   llmProviderViewSchema,
   ownMediaName,
@@ -11,11 +12,14 @@ import {
   studioProbeSchema,
   studioSoundStateSchema,
   telemetryHistorySchema,
+  videoEngineViewSchema,
   type Capabilities,
+  type EngineJob,
   type LlmProviderView,
   type StudioDiscover,
   type StudioJobView,
   type StudioProbe,
+  type VideoEngineView,
 } from '@spark-flow/core';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
@@ -63,12 +67,12 @@ export function useDiscover(): StudioDiscover | undefined {
 }
 
 // A running job as Studio shows it: progress and live preview. Polled while `jobId` is set.
-// An LLM run has no Studio job (its id starts with `llm-`): nothing is polled for it.
+// An LLM or engine run has no Studio job (its id starts with `llm-` or `ltx-`): nothing is polled for it.
 export function useJob(jobId: string | undefined): StudioJobView | undefined {
   return useQuery({
     queryKey: ['studio', 'job', jobId],
     queryFn: async () => studioJobViewSchema.parse(await get(`/api/jobs/${encodeURIComponent(jobId ?? '')}`)),
-    enabled: jobId !== undefined && !jobId.startsWith('llm-'),
+    enabled: jobId !== undefined && !jobId.startsWith('llm-') && !jobId.startsWith('ltx-'),
     refetchInterval: 1500,
     retry: false,
   }).data;
@@ -85,6 +89,28 @@ export function useLlmProviders(): LlmProviderView[] | undefined {
     queryKey: llmProvidersKey,
     queryFn: async () => z.array(llmProviderViewSchema).parse(await get('/app-api/llm/providers')),
     refetchInterval: (query) => (changing(query.state.data) ? 3000 : 30_000),
+  }).data;
+}
+
+export const videoEnginesKey = ['engines'];
+
+// The video engines of our server (LTX-2.5) and their state; read as often as the LLMs.
+export function useVideoEngines(): VideoEngineView[] | undefined {
+  return useQuery({
+    queryKey: videoEnginesKey,
+    queryFn: async () => z.array(videoEngineViewSchema).parse(await get('/app-api/engines')),
+    refetchInterval: (query) => (query.state.data?.some((one) => one.service.state === 'starting' || one.service.state === 'stopping') ? 3000 : 30_000),
+  }).data;
+}
+
+// Where an engine's run is (queued, running, ...), polled while `jobId` is set.
+export function useEngineJob(engineId: string | undefined, jobId: string | undefined): EngineJob | undefined {
+  return useQuery({
+    queryKey: ['engines', engineId, 'job', jobId],
+    queryFn: async () => engineJobSchema.parse(await get(`/app-api/engines/${encodeURIComponent(engineId ?? '')}/jobs/${encodeURIComponent(jobId ?? '')}`)),
+    enabled: engineId !== undefined && jobId !== undefined,
+    refetchInterval: 2000,
+    retry: false,
   }).data;
 }
 

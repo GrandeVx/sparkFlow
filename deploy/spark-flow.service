@@ -21,7 +21,8 @@ RestartPreventExitStatus=78
 TimeoutStopSec=15
 
 # Hardening. The LLM's Start and Stop run `docker start|stop` (see llm-providers.spark.json), which only talks to
-# the Docker socket in /run; connecting to a socket works on a read-only mount. ProtectSystem=strict makes everything
+# the Docker socket in /run; connecting to a socket works on a read-only mount. LTX-2.5's run `sudo -n systemctl
+# start|stop spark-flow-ltx.service` (spark-flow-ltx.sudoers): sudo needs NoNewPrivileges off, as it is here. ProtectSystem=strict makes everything
 # read-only but the data folder and a private /tmp (tsx's cache).
 ProtectSystem=strict
 ReadWritePaths=/srv/ai/spark-flow/data

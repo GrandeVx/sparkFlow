@@ -5,6 +5,8 @@ import {
   estimateBody,
   lookProblems,
   lookRecipes,
+  ltxOptions,
+  ltxProblems,
   modelCatalogue,
   modelParam,
   nodeOptions,
@@ -12,20 +14,22 @@ import {
   paramValue,
   promptPort,
   sizeNote,
+  videoEngineOf,
   type FlowNode,
   type MediaAsset,
 } from '@spark-flow/core';
 import type { NodeProps } from '@xyflow/react';
 import { Volume2, VolumeX } from 'lucide-react';
-import { useCapabilities, useDiscover, useEstimate } from '../api/studio';
+import { useCapabilities, useDiscover, useEstimate, useVideoEngines } from '../api/studio';
 import { nodeCatalog } from '../canvas/catalog';
 import { useCanvas } from '../canvas/store';
 import type { CanvasNode } from '../flow/convert';
+import { ServiceStrip, useServiceControl } from '../llm/ServiceControl';
 import { PromptEditor } from '../mentions/PromptEditor';
 import { shownGeneration } from '../run/history';
 import { useRuns } from '../run/runs';
 import { Tooltip } from '../ui/Tooltip';
-import { upscaleCatalogue } from './catalogues';
+import { upscaleCatalogue, withEngines } from './catalogues';
 import { History } from './History';
 import { InputThumbs } from './InputThumbs';
 import { mediaInputs, textInputs } from './layout';
@@ -42,9 +46,14 @@ import { LengthControl, SamplingControl } from './RangeParams';
 import { useNodeRun } from './useNodeRun';
 
 // Image, Video and Upscale: media on top, prompt (none for Upscale) and Run below, params under the card when selected.
+// A Video node on an engine of ours (LTX-2.5) offers that engine's params, shows its state with Start or Stop, and says
+// which inputs it cannot use yet.
 export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
   const caps = useCapabilities();
   const discover = useDiscover();
+  const engines = useVideoEngines();
+  const engine = type === 'video' ? videoEngineOf(data.params, engines) : undefined;
+  const control = useServiceControl(engine, true);
   // An Image node with pictures connected runs as an edit, which offers other params.
   const editing = useCanvas((state) => type === 'image' && state.edges.some((e) => e.target === id && e.targetHandle === 'images'));
   // What a Video node has connected, by port: reference videos can also give their sound, looks have rules.
@@ -58,9 +67,10 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const run = useNodeRun(id, data);
   const updateNode = useCanvas((state) => state.updateNode);
 
-  const options = caps ? nodeOptions(type, caps, editing, data.params) : undefined;
+  const options = engine ? ltxOptions(engine, data.params) : caps ? nodeOptions(type, caps, editing, data.params) : undefined;
   const specs = options?.params ?? {};
-  const catalogue = caps ? (type === 'upscale' ? upscaleCatalogue(caps) : modelCatalogue(type, caps, discover, editing)) : null;
+  const studioCatalogue = caps ? (type === 'upscale' ? upscaleCatalogue(caps) : modelCatalogue(type, caps, discover, editing)) : null;
+  const catalogue = type === 'video' && engines ? withEngines(studioCatalogue, engines) : studioCatalogue;
   const param = modelParam[type];
   const modelSpec = param === undefined ? undefined : specs[param];
   const modelValue = param && modelSpec ? paramValue(data.params, param, modelSpec) : null;
@@ -84,8 +94,11 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const looks = data.looks ?? [];
   const recipes = caps && type === 'video' ? lookRecipes(caps) : [];
   const { steps, ...ranges } = options?.ranges ?? {};
-  // Quiet lines under the prompt: why an edit runs another model, what the looks need.
-  const notices = caps
+  // Quiet lines under the prompt: why an edit runs another model, what the looks need; on an engine of ours, what it
+  // cannot use.
+  const notices = engine
+    ? ltxProblems(engine.label, ports, looks.length)
+    : caps
     ? [
         ...(editing ? [editModelNotice(caps, data.params)].filter((one) => one !== null) : []),
         ...(type === 'video' ? [sizeNote(caps, data.params)].filter((one) => one !== null) : []),
@@ -94,19 +107,38 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
     : [];
   // Studio's time for the clip, when it measured one for such a clip (a named size, no passes set, no looks).
   const refMedia = count('refVideos', 'refAudios') > 0;
-  const seconds = useEstimate(caps && type === 'video' ? estimateBody(caps, node, { first: count('first') > 0, references, media: refMedia }) : null);
+  const seconds = useEstimate(caps && type === 'video' && !engine ? estimateBody(caps, node, { first: count('first') > 0, references, media: refMedia }) : null);
+  const negative = data.params['negative'];
+  const startFirst =
+    engine && (engine.service.state === 'stopped' || engine.service.state === 'failed')
+      ? () => control.ask('start', `${engine.label} is not running. Start it?`)
+      : undefined;
 
   const bar = (
     <ParamsBar id={id} params={data.params} specs={specs} catalogue={catalogue} asset={run.running ? undefined : media}>
-      {caps && steps && (
-        <LengthControl id={id} params={data.params} spec={{ ...steps, default: engineSteps(caps, data.params, references > 0) }} name="steps" label="Steps" unit="steps" />
+      {steps && (engine || caps) && (
+        <LengthControl id={id} params={data.params} spec={engine || !caps ? steps : { ...steps, default: engineSteps(caps, data.params, references > 0) }} name="steps" label="Steps" unit="steps" />
       )}
-      {type === 'video' && <LooksPicker id={id} looks={looks} recipes={recipes} />}
+      {type === 'video' && !engine && <LooksPicker id={id} looks={looks} recipes={recipes} />}
       {typeof seconds === 'number' && (
         <span className="px-2 text-[13px] text-fg-subtle">about {Math.max(1, Math.round(seconds / 60))} min</span>
       )}
-      {options && <SamplingControl id={id} params={data.params} ranges={ranges} title="More settings" />}
-      {refVideos && (
+      {options && !engine && <SamplingControl id={id} params={data.params} ranges={ranges} title="More settings" />}
+      {engine && (
+        <SamplingControl id={id} params={data.params} ranges={ranges} title="More settings" note={`Empty fields use ${engine.label}'s defaults; an empty seed is new on each run.`}>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-fg-muted">Negative prompt</span>
+            <textarea
+              rows={2}
+              value={typeof negative === 'string' ? negative : ''}
+              placeholder="What the clip should avoid"
+              onChange={(event) => updateNode(id, { params: { ...data.params, negative: event.target.value } })}
+              className="resize-none rounded-md bg-hover px-2 py-1.5 text-fg outline-none placeholder:text-fg-subtle focus-visible:ring-2 focus-visible:ring-focus"
+            />
+          </label>
+        </SamplingControl>
+      )}
+      {refVideos && !engine && (
         <Tooltip label={sound ? 'Reference videos give their sound too' : "Reference videos' sound is left out"}>
           <button
             type="button"
@@ -123,7 +155,7 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   );
 
   return (
-    <NodeFrame id={id} type={type} name={data.name} selected={selected} model={(caps && type === 'video' && clipEngine(caps, data.params, references > 0)) || model} bar={bar}>
+    <NodeFrame id={id} type={type} name={data.name} selected={selected} model={engine?.label ?? ((caps && type === 'video' && clipEngine(caps, data.params, references > 0)) || model)} bar={bar}>
       <div className="relative">
         <div className={`relative ${mediaClip()}`}>
           {run.running && run.view.state !== 'idle' ? <RunProgress view={run.view} behind={still} /> : still}
@@ -133,13 +165,14 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
         <MediaInputs nodeId={id} ports={mediaInputs(type)} />
         <OutputPort nodeId={id} type={outputType(node)} />
       </div>
-      <div className="relative flex items-end gap-3 p-3.5 pl-4">
+      {engine && <ServiceStrip label={engine.label} service={engine.service} control={control} />}
+      <div className={`relative flex items-end gap-3 p-3.5 pl-4 ${engine ? 'border-t border-line' : ''}`}>
         {promptPort[type] === undefined ? (
           <p className="min-w-0 flex-1 self-center text-[13px] text-fg-subtle">Upscales the connected video</p>
         ) : (
-          <PromptEditor id={id} value={data.prompt} placeholder={`Describe the ${noun} you want`} />
+          <PromptEditor id={id} value={data.prompt} placeholder={engine ? '[VISUAL] what is seen [SPEECH] what is said [SOUNDS] what is heard' : `Describe the ${noun} you want`} />
         )}
-        <RunButton id={id} run={run} />
+        <RunButton id={id} run={run} {...(startFirst ? { onRun: startFirst } : {})} />
         <TextInputs nodeId={id} ports={textInputs(type)} />
       </div>
       <LookChips id={id} looks={looks} recipes={recipes} />

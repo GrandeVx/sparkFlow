@@ -1,0 +1,3 @@
+# Lets Spark Flow's service user start and stop LTX-2.5's ComfyUI, and nothing else: these exact commands, without a
+# password. Install as /etc/sudoers.d/spark-flow-ltx (root:root, mode 0440) and check it with `visudo -cf`.
+ascentgx10 ALL=(root) NOPASSWD: /usr/bin/systemctl start spark-flow-ltx.service, /usr/bin/systemctl stop spark-flow-ltx.service

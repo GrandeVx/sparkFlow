@@ -13,7 +13,7 @@ const configSchema = z.object({
   ALLOWED_HOSTS: z.string().optional(),
   // Flow files live in `<DATA_DIR>/flows`.
   DATA_DIR: z.string().min(1).default('./data'),
-  // A JSON list of LLM providers (see llm-providers.example.json).
+  // The LLM providers and video engines, as JSON (see llm-providers.example.json and deploy/llm-providers.spark.json).
   LLM_PROVIDERS_FILE: z.string().min(1).default('./llm-providers.json'),
   // The built web app (apps/web/dist) to serve; unset in dev, where Vite serves it.
   WEB_DIR: z.string().min(1).optional(),

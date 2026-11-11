@@ -1,30 +1,35 @@
 import type { LlmProvider, LlmService } from '@spark-flow/core';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { CommandRunner } from '../llm/command';
 import type { StudioClient } from '../studio-client';
-import type { CommandRunner } from './command';
 
 export type ServiceResult = {
   status: ContentfulStatusCode;
   body: { service: LlmService } | { error: string; runs?: number };
 };
 
-export type LlmServices = {
+// A service the server may start and stop: an LLM provider, or a video engine (`engine`), which Studio cannot run
+// beside even once it has loaded.
+export type Service = Pick<LlmProvider, 'id' | 'label' | 'start' | 'stop' | 'startTimeoutSec' | 'unit'> & { engine?: true };
+
+export type Services<P extends Service> = {
   // The service's state, brought in line with whether the provider answers now and, for one with a `unit`, whether
   // systemd is still starting it; undefined for a provider the server does not start and stop.
-  view(provider: LlmProvider, reachable: boolean): Promise<LlmService | undefined>;
+  view(provider: P, reachable: boolean): Promise<LlmService | undefined>;
   start(id: string): Promise<ServiceResult>;
-  // `force`: our LLM runs on it are cancelled first; without it, they make the stop refused.
+  // `force`: our runs on it are cancelled first; without it, they make the stop refused.
   stop(id: string, force: boolean): Promise<ServiceResult>;
-  // Why Studio must not be given work now: a service is loading into memory. Null when none is.
-  loading(): Promise<string | null>;
+  // Why Studio must not be given work now: a service is loading into memory, or an engine is loaded. Null when none.
+  studioBlocked(): Promise<string | null>;
 };
 
-type Options = {
-  providers: readonly LlmProvider[];
-  reachable(provider: LlmProvider): Promise<boolean>;
+type Options<P extends Service> = {
+  providers: readonly P[];
+  reachable(provider: P): Promise<boolean>;
   studio: Pick<StudioClient, 'jobs' | 'releaseMemory'>;
-  runs: { llmRuns(providerId: string): number; cancelLlm(providerId: string): void; studioActivity(): Promise<string | null> };
+  // Our runs on a service (LLM answers, engine clips), and cancelling them; what of ours is in Studio.
+  runs: { runsOn(id: string): number; cancelRunsOn(id: string): void; studioActivity(): Promise<string | null> };
   run: CommandRunner;
   clock?: { now(): number; sleep(ms: number): Promise<void> };
   pollMs?: number;
@@ -38,14 +43,15 @@ const ended = new Set(['done', 'failed', 'cancelled']);
 const minutes = (ms: number) => `${Math.round(ms / 60_000)} min`;
 const realClock = { now: () => Date.now(), sleep: (ms: number) => sleep(ms) };
 
-type Controlled = LlmProvider & { start: string[]; stop: string[] };
+type Controlled<P> = P & { start: string[]; stop: string[] };
 
 // Starts and stops the providers that carry `start` and `stop` commands. The commands come from the config file
-// only; a request names the provider and nothing else. A start returns at once: the service is `starting` until it
+// only; a request names the provider and nothing else. They all need most of the Spark's memory, so one starts only
+// while no other is up, and Studio's idle memory is released first. A start returns at once: the service is `starting` until it
 // answers, `failed` when its command fails or it does not answer in time. For a provider with a `unit`, systemd has
 // the last word: while the unit is activating the service is `starting` (after our timeout, or a restart of our
 // server, too), and it cannot be stopped from here. Our process keeps no record across a restart.
-export function llmServices({ providers, reachable, studio, runs, run, clock = realClock, pollMs = 5000 }: Options): LlmServices {
+export function createServices<P extends Service>({ providers, reachable, studio, runs, run, clock = realClock, pollMs = 5000 }: Options<P>): Services<P> {
   const states = new Map<string, LlmService>();
   // Bumped by every start and stop, so the follower of an older one stops writing.
   const epochs = new Map<string, number>();
@@ -80,32 +86,32 @@ export function llmServices({ providers, reachable, studio, runs, run, clock = r
     return next;
   }
 
-  const controlledList: Controlled[] = providers.flatMap((one) =>
+  const controlledList: Controlled<P>[] = providers.flatMap((one) =>
     one.start !== undefined && one.stop !== undefined ? [{ ...one, start: one.start, stop: one.stop }] : [],
   );
   const controlled = (id: string) => controlledList.find((one) => one.id === id);
 
-  const logResult = (provider: LlmProvider, what: string, code: number | null, output: string) =>
-    (code === 0 ? console.info : console.error)(`[llm-service] ${provider.id} ${what} ended (exit ${code}):\n${output.trim() || '(no output)'}`);
+  const logResult = (provider: P, what: string, code: number | null, output: string) =>
+    (code === 0 ? console.info : console.error)(`[service] ${provider.id} ${what} ended (exit ${code}):\n${output.trim() || '(no output)'}`);
 
   // The unit's ActiveState (`activating`, `active`, `inactive`, `failed`, ...), read without privileges; null without
   // a unit, or when systemctl cannot tell.
-  async function unitState(provider: LlmProvider): Promise<string | null> {
+  async function unitState(provider: P): Promise<string | null> {
     if (provider.unit === undefined) return null;
     try {
       const { code, output } = await run(['/usr/bin/systemctl', 'show', '-p', 'ActiveState', '--value', provider.unit], unitTimeoutMs, new AbortController().signal);
       return code === 0 && output.trim() !== '' ? output.trim() : null;
     } catch (error) {
-      console.error(`[llm-service] reading the state of ${provider.unit} failed:`, error);
+      console.error(`[service] reading the state of ${provider.unit} failed:`, error);
       return null;
     }
   }
 
   // Why Studio must not lose its memory now, or null. A Studio we cannot ask, or a job whose status is not one we
   // know has ended, counts as busy.
-  async function studioBusy(): Promise<string | null> {
+  async function studioBusy(label: string): Promise<string | null> {
     const jobs = await studio.jobs().catch((error: unknown) => {
-      console.error('[llm-service] reading Studio jobs failed:', error);
+      console.error('[service] reading Studio jobs failed:', error);
       return null;
     });
     if (jobs === null) return 'Studio did not answer, so its memory cannot be released';
@@ -115,10 +121,20 @@ export function llmServices({ providers, reachable, studio, runs, run, clock = r
       .slice(0, 3)
       .map((job) => `"${job.title.replace(/ · sf-[0-9a-f]+$/, '') || job.id}" (${job.status || 'status unknown'})`)
       .join(', ');
-    return `Studio is busy with ${named}${busy.length > 3 ? ` and ${busy.length - 3} more` : ''}: start the LLM once Studio is idle`;
+    return `Studio is busy with ${named}${busy.length > 3 ? ` and ${busy.length - 3} more` : ''}: start ${label} once Studio is idle`;
   }
 
-  function follow(provider: Controlled, current: () => boolean): void {
+  // Another service that holds the Spark's memory or is about to: loading, loaded, stopping, or answering.
+  async function otherUp(id: string): Promise<string | null> {
+    for (const other of controlledList.filter((one) => one.id !== id)) {
+      const { state } = stateOf(other.id);
+      if (checking.has(other.id) || state === 'starting' || (await unitState(other)) === 'activating') return `${other.label} is loading`;
+      if (state === 'running' || state === 'stopping' || (await reachable(other))) return `${other.label} is ${state === 'stopping' ? 'stopping' : 'running'}`;
+    }
+    return null;
+  }
+
+  function follow(provider: Controlled<P>, current: () => boolean): void {
     const timeoutMs = (provider.startTimeoutSec ?? defaultStartTimeoutSec) * 1000;
     const deadline = clock.now() + timeoutMs;
     const killer = new AbortController();
@@ -133,7 +149,7 @@ export function llmServices({ providers, reachable, studio, runs, run, clock = r
         }
       },
       (error: unknown) => {
-        console.error(`[llm-service] ${provider.id} start could not run:`, error);
+        console.error(`[service] ${provider.id} start could not run:`, error);
         failure = 'The start command could not be run (see the server log)';
       },
     );
@@ -157,12 +173,12 @@ export function llmServices({ providers, reachable, studio, runs, run, clock = r
       } finally {
         if (follows.get(provider.id) === current) follows.delete(provider.id);
       }
-    })().catch((error: unknown) => console.error(`[llm-service] following ${provider.id} start failed:`, error));
+    })().catch((error: unknown) => console.error(`[service] following ${provider.id} start failed:`, error));
   }
 
-  async function finishStop(provider: Controlled, current: () => boolean): Promise<void> {
+  async function finishStop(provider: Controlled<P>, current: () => boolean): Promise<void> {
     const result = await run(provider.stop, stopTimeoutMs, new AbortController().signal).catch((error: unknown) => {
-      console.error(`[llm-service] ${provider.id} stop could not run:`, error);
+      console.error(`[service] ${provider.id} stop could not run:`, error);
       return null;
     });
     if (result !== null) logResult(provider, 'stop', result.code, result.output);
@@ -202,7 +218,7 @@ export function llmServices({ providers, reachable, studio, runs, run, clock = r
     start: (id) =>
       serial(id, async () => {
         const provider = controlled(id);
-        if (provider === undefined) return refuse(404, 'This LLM is not started from here');
+        if (provider === undefined) return refuse(404, 'This service is not started from here');
         const { state } = stateOf(id);
         if (state === 'starting') return ok(id);
         if (state === 'stopping') return refuse(409, `${provider.label} is stopping; start it once it has stopped`);
@@ -217,17 +233,19 @@ export function llmServices({ providers, reachable, studio, runs, run, clock = r
         }
         checking.add(id);
         try {
+          const other = await otherUp(id);
+          if (other !== null) return refuse(409, `${other}: stop it before starting ${provider.label}, as both do not fit in memory`);
           const ours = await runs.studioActivity();
-          if (ours !== null) return refuse(409, `${ours}: start the LLM once it has finished`);
-          const busy = await studioBusy();
+          if (ours !== null) return refuse(409, `${ours}: start ${provider.label} once it has finished`);
+          const busy = await studioBusy(provider.label);
           if (busy !== null) return refuse(409, busy);
           const released = await studio.releaseMemory().catch((error: unknown) => {
-            console.error('[llm-service] releasing Studio memory failed:', error);
+            console.error('[service] releasing Studio memory failed:', error);
             return null;
           });
           if (released === null || !released.ok) {
-            if (released !== null) console.error(`[llm-service] Studio refused the release: ${released.error}`);
-            return refuse(502, "Studio's idle memory could not be released, so the LLM was not started");
+            if (released !== null) console.error(`[service] Studio refused the release: ${released.error}`);
+            return refuse(502, `Studio's idle memory could not be released, so ${provider.label} was not started`);
           }
           const current = begin(id);
           set(id, 'starting');
@@ -241,28 +259,33 @@ export function llmServices({ providers, reachable, studio, runs, run, clock = r
     stop: (id, force) =>
       serial(id, async () => {
         const provider = controlled(id);
-        if (provider === undefined) return refuse(404, 'This LLM is not stopped from here');
+        if (provider === undefined) return refuse(404, 'This service is not stopped from here');
         if (stateOf(id).state === 'stopping') return ok(id);
         // systemd keeps starting the unit whatever we run: a stop now would be undone, or leave a half-loaded model.
         if (provider.unit !== undefined && (stateOf(id).state === 'starting' || (await unitState(provider)) === 'activating')) {
           return refuse(409, `${provider.label} is still loading; wait for it to finish, then stop it`);
         }
-        const inFlight = runs.llmRuns(id);
+        const inFlight = runs.runsOn(id);
         if (inFlight > 0 && !force) {
-          const what = inFlight === 1 ? 'An LLM node is writing an answer' : `${inFlight} LLM nodes are writing answers`;
-          return refuse(409, `${what} with ${provider.label}: stopping it cuts ${inFlight === 1 ? 'it' : 'them'} off`, inFlight);
+          const one = provider.engine ? 'A Video node is rendering' : 'An LLM node is writing an answer';
+          const many = provider.engine ? `${inFlight} Video nodes are rendering` : `${inFlight} LLM nodes are writing answers`;
+          return refuse(409, `${inFlight === 1 ? one : many} with ${provider.label}: stopping it cuts ${inFlight === 1 ? 'it' : 'them'} off`, inFlight);
         }
-        if (inFlight > 0) runs.cancelLlm(id);
+        if (inFlight > 0) runs.cancelRunsOn(id);
         const current = begin(id);
         set(id, 'stopping');
-        void finishStop(provider, current).catch((error: unknown) => console.error(`[llm-service] stopping ${id} failed:`, error));
+        void finishStop(provider, current).catch((error: unknown) => console.error(`[service] stopping ${id} failed:`, error));
         return ok(id);
       }),
 
-    async loading() {
+    async studioBlocked() {
       for (const provider of controlledList) {
-        if (checking.has(provider.id) || stateOf(provider.id).state === 'starting' || (await unitState(provider)) === 'activating') {
+        const { state } = stateOf(provider.id);
+        if (checking.has(provider.id) || state === 'starting' || (await unitState(provider)) === 'activating') {
           return `${provider.label} is loading into memory, so Studio cannot run now: wait until it has loaded, then stop it to free the memory`;
+        }
+        if (provider.engine && (state === 'running' || state === 'stopping' || (await reachable(provider)))) {
+          return `${provider.label} is loaded, so Studio cannot run now: stop it on a Video node to free the memory`;
         }
       }
       return null;

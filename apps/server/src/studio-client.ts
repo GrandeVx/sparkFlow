@@ -111,7 +111,7 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
       return capabilitiesSchema.parse({ state, edit, voice, music, actions, loras });
     },
     async submit({ target, kind, params }, title) {
-      if (target === 'llm') throw new Error('an LLM request does not go to Studio');
+      if (target === 'llm' || target === 'ltx') throw new Error(`an ${target.toUpperCase()} request does not go to Studio`);
       const res =
         target === undefined
           ? await post('/api/jobs', { kind, params, title }, submitTimeout)

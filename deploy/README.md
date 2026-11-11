@@ -38,9 +38,10 @@ pnpm --filter @spark-flow/web build  # writes apps/web/dist
 sudo install -m 0644 -o root -g root deploy/spark-flow.env.example /etc/spark-flow.env
 sudo nano /etc/spark-flow.env
 
-# 5. The LLM's Start and Stop: the provider file runs `docker start` / `docker stop` on the container the user
+# 5. The LLM's Start and Stop: the services file runs `docker start` / `docker stop` on the container the user
 #    already uses (qwen38-flash-next-tf-fp4-ab, FP4 weights). ascentgx10 is in the docker group, so no sudo rule is
-#    needed; to leave the controls out, remove `start`, `stop` and `startTimeoutSec` from the file.
+#    needed; to leave the controls out, remove `start`, `stop` and `startTimeoutSec` from the file. The same file
+#    lists the video engine LTX-2.5 (`video`, see "LTX-2.5" below); a file that is only a list of LLMs still works.
 sudo install -m 0644 -o root -g root deploy/llm-providers.spark.json /etc/spark-flow-llm.json
 #    and set LLM_PROVIDERS_FILE=/etc/spark-flow-llm.json in /etc/spark-flow.env.
 sudo install -m 0644 -o root -g root deploy/spark-flow.service /etc/systemd/system/spark-flow.service
@@ -60,6 +61,30 @@ curl -sI http://gx10-spark:7880/flows | head -1            # HTTP/1.1 200 OK (th
 ```
 
 Exit code 78 in the journal means the environment or the providers file is invalid; the service is not restarted until fixed.
+
+## LTX-2.5
+
+A second video engine for the Video node: LTX-2.5 (community "Uncensored Turbo v1.1" weights, about 36.5 GB) in its
+own ComfyUI, read-only in `/opt/ai/comfyui-ltx25`, on `127.0.0.1:8188`, with its folders under `/srv/ai/spark-flow/ltx/`.
+It takes about 57 GB while loaded: it does not fit beside Studio's loaded models or the LLM. Spark Flow starts it from
+a Video node (Start), after checking that Studio and our runs are idle and the LLM is stopped, and after releasing
+Studio's idle memory; while it is loading or loaded, Spark Flow sends Studio no work and the LLM cannot start. Its
+clips are saved in `/srv/ai/spark-flow/data/media` (`@media/ltx-….mp4`); ComfyUI keeps its own copy in
+`/srv/ai/spark-flow/ltx/output/video`, which nothing removes.
+
+```sh
+# The unit (not enabled: started and stopped from the UI only) and the sudo rule for exactly its start and stop
+sudo install -m 0644 -o root -g root deploy/spark-flow-ltx.service /etc/systemd/system/spark-flow-ltx.service
+sudo systemctl daemon-reload
+sudo install -m 0440 -o root -g root deploy/spark-flow-ltx.sudoers /etc/sudoers.d/spark-flow-ltx
+sudo visudo -cf /etc/sudoers.d/spark-flow-ltx             # "parsed OK"
+sudo -u ascentgx10 sudo -n -l /usr/bin/systemctl start spark-flow-ltx.service   # prints the command: allowed
+# The services file needs the `video` entry of deploy/llm-providers.spark.json (copy it again if it is in /etc)
+sudo systemctl restart spark-flow
+curl -s http://gx10-spark:7880/app-api/engines             # [{"id":"ltx25",...,"service":{"state":"stopped",...}}]
+```
+
+To leave LTX-2.5 out, remove the `video` entry from the services file and restart Spark Flow.
 
 ## Update
 
@@ -88,5 +113,6 @@ To remove the service entirely (Studio and the LLM are untouched; data stays in 
 ```sh
 sudo systemctl disable --now spark-flow
 sudo rm /etc/systemd/system/spark-flow.service /etc/spark-flow.env /etc/spark-flow-llm.json
+sudo systemctl stop spark-flow-ltx; sudo rm /etc/systemd/system/spark-flow-ltx.service /etc/sudoers.d/spark-flow-ltx
 sudo systemctl daemon-reload
 ```

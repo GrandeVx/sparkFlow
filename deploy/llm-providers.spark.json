@@ -1,12 +1,25 @@
-[
-  {
-    "id": "qwen38",
-    "label": "Qwen3.8 Flash Next",
-    "baseUrl": "http://127.0.0.1:8888",
-    "model": "qwen3.8-flash-next",
-    "vision": true,
-    "start": ["/usr/bin/docker", "start", "qwen38-flash-next-tf-fp4-ab"],
-    "stop": ["/usr/bin/docker", "stop", "-t", "30", "qwen38-flash-next-tf-fp4-ab"],
-    "startTimeoutSec": 900
-  }
-]
+{
+  "llm": [
+    {
+      "id": "qwen38",
+      "label": "Qwen3.8 Flash Next",
+      "baseUrl": "http://127.0.0.1:8888",
+      "model": "qwen3.8-flash-next",
+      "vision": true,
+      "start": ["/usr/bin/docker", "start", "qwen38-flash-next-tf-fp4-ab"],
+      "stop": ["/usr/bin/docker", "stop", "-t", "30", "qwen38-flash-next-tf-fp4-ab"],
+      "startTimeoutSec": 900
+    }
+  ],
+  "video": [
+    {
+      "id": "ltx25",
+      "label": "LTX-2.5",
+      "baseUrl": "http://127.0.0.1:8188",
+      "health": "/system_stats",
+      "start": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "start", "spark-flow-ltx.service"],
+      "stop": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "stop", "spark-flow-ltx.service"],
+      "startTimeoutSec": 120
+    }
+  ]
+}

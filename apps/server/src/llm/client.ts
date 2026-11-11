@@ -1,4 +1,4 @@
-import { assetPathSchema, llmProvidersSchema, type LlmProvider, type StudioRequest } from '@spark-flow/core';
+import { assetPathSchema, llmProvidersSchema, videoEngineSchema, type LlmProvider, type StudioRequest, type VideoEngine } from '@spark-flow/core';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import type { StudioClient } from '../studio-client';
@@ -12,21 +12,30 @@ export type LlmClient = {
   complete(request: StudioRequest, signal: AbortSignal): Promise<{ text: string; truncated: boolean }>;
 };
 
-// The providers of the config file; none when it does not exist. An unreadable or invalid file stops the server.
-export function loadProviders(file: string): LlmProvider[] {
+// The services file: a list of LLM providers (as it first was), or `{ "llm": [...], "video": [...] }` with the video
+// engines too. Ids are unique across both: a start or stop names one.
+const servicesObjectSchema = z
+  .object({ llm: llmProvidersSchema.default([]), video: z.array(videoEngineSchema).default([]) })
+  .refine(({ llm, video }) => new Set([...llm, ...video].map((one) => one.id)).size === llm.length + video.length, 'service ids repeat');
+const servicesListSchema = llmProvidersSchema.transform((llm) => ({ llm, video: [] as VideoEngine[] }));
+export type ServicesFile = { llm: LlmProvider[]; video: VideoEngine[] };
+
+// The providers and engines of the config file; none when it does not exist. An unreadable or invalid file stops
+// the server.
+export function loadServices(file: string): ServicesFile {
   let json: unknown;
   try {
     json = JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
       console.warn(`[llm] no provider file at ${file}: LLM nodes cannot run (see llm-providers.example.json)`);
-      return [];
+      return { llm: [], video: [] };
     }
     throw new Error(`Invalid LLM provider file ${file}: ${error instanceof Error ? error.message : String(error)}`, {
       cause: error,
     });
   }
-  const parsed = llmProvidersSchema.safeParse(json);
+  const parsed = (Array.isArray(json) ? servicesListSchema : servicesObjectSchema).safeParse(json);
   if (!parsed.success) throw new Error(`Invalid LLM provider file ${file}: ${z.prettifyError(parsed.error)}`);
   return parsed.data;
 }

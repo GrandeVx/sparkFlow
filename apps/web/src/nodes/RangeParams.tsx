@@ -1,5 +1,6 @@
 import type { RangeSpec } from '@spark-flow/core';
 import { SlidersHorizontal } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useCanvas } from '../canvas/store';
 import type { NodeData } from '../flow/convert';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover';
@@ -19,6 +20,8 @@ const labels: Record<string, string> = {
   dit_cfg: 'Guidance (DiT)',
   ar_cfg: 'Guidance (AR)',
   denoise: 'Re-draw strength',
+  cfg: 'Guidance (CFG)',
+  seed: 'Seed',
 };
 
 // The node's params with `name` set to what a field holds: a number when it reads as one, left out when empty.
@@ -84,11 +87,12 @@ export function LengthControl({ id, params, spec, name = 'seconds', label = 'Len
 }
 
 // Studio's sampling settings (or others, named by `title`) behind one button: a field per setting, empty for Studio's
-// default (its placeholder).
-export function SamplingControl({ id, params, ranges, title = 'Sampling settings' }: { id: string; params: Params; ranges: Record<string, RangeSpec>; title?: string }) {
+// default (its placeholder), unless `note` says otherwise; `children` below them.
+type SamplingProps = { id: string; params: Params; ranges: Record<string, RangeSpec>; title?: string; note?: string; children?: ReactNode };
+export function SamplingControl({ id, params, ranges, title = 'Sampling settings', note = "Empty fields use Studio's defaults.", children }: SamplingProps) {
   const updateNode = useCanvas((state) => state.updateNode);
   const entries = Object.entries(ranges).filter(([name]) => name !== 'seconds');
-  if (entries.length === 0) return null;
+  if (entries.length === 0 && !children) return null;
   return (
     <Popover>
       <Tooltip label={title}>
@@ -99,7 +103,7 @@ export function SamplingControl({ id, params, ranges, title = 'Sampling settings
         </PopoverTrigger>
       </Tooltip>
       <PopoverContent align="center" className="nodrag flex w-64 flex-col gap-2 p-3.5 text-[13px]">
-        <span className="text-xs text-fg-subtle">Empty fields use Studio's defaults.</span>
+        <span className="text-xs text-fg-subtle">{note}</span>
         {entries.map(([name, spec]) => (
           <label key={name} className="flex items-center justify-between gap-3">
             <span className="text-fg-muted">{labels[name] ?? name}</span>
@@ -116,6 +120,7 @@ export function SamplingControl({ id, params, ranges, title = 'Sampling settings
             />
           </label>
         ))}
+        {children}
       </PopoverContent>
     </Popover>
   );
