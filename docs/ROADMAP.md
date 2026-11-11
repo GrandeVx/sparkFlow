@@ -114,15 +114,28 @@ Known limits:
 - Exports made before the stale hash changed show as out of date until re-run.
 - The stale check cannot tell an `out` equal to the clip's length from no trim; the timeline never stores that value.
 
-## Next (proposed, waiting for the user)
+## Deployment and model upgrades (done 2026-11-11)
 
-From the analysis of Studio's Looks and Cast & Places rooms (2026-11-11):
-1. Looks on the Video node: the 16 style, camera and motion LoRAs as a control (`loras: [{id, strength, style}]`, at most 4), with the first-and-last-frame rule for 360 Orbit and Transformation enforced by us, since Studio checks it only in its own page.
-2. Character and place library with a Character node: reference portrait, turnaround (five views plus one sheet), use as video references with the structured prompt composed by Studio (`/api/compose`), optional voice.
-3. A full character sheet in one picture (full body, close-up, profiles, expressions): needs image compositing on our server.
-4. Tool nodes: Turnaround, Multiple Angles, Person Remover.
+| Item | State |
+|---|---|
+| Spark Flow served from the Spark (`spark-flow.service`, http://gx10-spark:7880), flows migrated | done |
+| LLM start/stop from the UI (`docker start|stop qwen38-flash-next-tf-fp4-ab`), real answer from the LLM node | done |
+| Studio's custom video limits raised to 2048 px / 1920x1088 (backup `app/server.py.before-limits-20261111`) | done; 1664x928 at 10 steps measured at 446 s, 54 GB free at the lowest |
+| Video node: aspect, megapixels, steps, looks (up to 4 LoRAs) | done, reviewed |
+| Connections removable from thumbnails and by right-click; selected edges visible | done, reviewed |
+| Image node says why Qwen is used when a picture is connected | done, reviewed |
 
-Open question: whether one composite sheet or separate pictures keeps identity better with MiniMax H3; needs an A/B on the Spark.
+Findings:
+- Studio cannot move to 127.0.0.1: its ts.net URL (through `tailscale serve`) then asks for its access key. Model install from our UI stays blocked until the user picks either the key on that URL or binding Studio to all interfaces.
+- The systemd unit `qwen38-flash-supervisor.service` points at INT4 weights that are gone; the FP4 container is what the user runs.
+- Identity A/B (one portrait vs portrait + turnaround sheet vs portrait + five views vs the sheet alone): the portrait alone kept identity as well as the combinations; the sheet alone drifted most. Profiles were not really tested.
+
+## Next
+
+1. Character and place library with a Character node: three reference pictures (face close-up, outfit front, outfit back), used as video references with Studio's structured prompt; optional voice.
+2. Several audio tracks mixed by our own server (needs ffmpeg on the Spark, available).
+3. Model install and delete (blocked on the Studio access decision above).
+4. LTX-2.5 as a second video engine (its own ComfyUI in /opt/ai/comfyui-ltx25; memory has to be swapped like the LLM).
 
 ## Decisions needing the user
 
