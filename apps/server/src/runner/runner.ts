@@ -38,6 +38,9 @@ export type Runner = {
   reattach(): Promise<void>;
   // Cancels the Studio jobs of nodes a save or a delete removed.
   release(nodes: readonly FlowNode[]): Promise<void>;
+  // The LLM requests being answered by a provider, and cancelling them all (before the provider is stopped).
+  llmRuns(providerId: string): number;
+  cancelLlm(providerId: string): void;
 };
 
 type RunnerOptions = {
@@ -152,8 +155,8 @@ export function createRunner({
     });
   }
 
-  // LLM requests being answered, by our job id: aborting one cancels it.
-  const asking = new Map<string, AbortController>();
+  // LLM requests being answered, by our job id, with their provider: aborting one cancels it.
+  const asking = new Map<string, { controller: AbortController; provider: unknown }>();
 
   // Sends an LLM request and records its answer. After a restart (`resumed`) the request is sent again if the
   // provider answers, since it costs no Studio job; if it does not, the run is cleared without a record, as a run
@@ -169,7 +172,7 @@ export function createRunner({
         return;
       }
       const controller = new AbortController();
-      asking.set(pending.jobId, controller);
+      asking.set(pending.jobId, { controller, provider: pending.request.params['provider'] });
       const asked = llm === undefined
         ? Promise.reject(new Error('No LLM is configured on the server'))
         : llm.complete(pending.request, signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]));
@@ -369,7 +372,7 @@ export function createRunner({
     if (pending.request.target === 'llm') {
       const asked = asking.get(pending.jobId);
       if (asked === undefined) await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'cancelled'));
-      else asked.abort();
+      else asked.controller.abort();
       return { status: 202, body: { job: pending.jobId } };
     }
     // Whatever happened to the tracker, one now follows the job to its end.
@@ -426,7 +429,7 @@ export function createRunner({
         try {
           const title = node.submitting?.title;
           if (node.pendingJob?.request.target === 'llm') {
-            asking.get(node.pendingJob.jobId)?.abort();
+            asking.get(node.pendingJob.jobId)?.controller.abort();
             continue;
           }
           const jobId =
@@ -436,6 +439,12 @@ export function createRunner({
           console.error(`[runner] releasing the job of node ${node.id} failed:`, error);
         }
       }
+    },
+
+    llmRuns: (providerId) => [...asking.values()].filter((one) => one.provider === providerId).length,
+
+    cancelLlm(providerId) {
+      for (const one of asking.values()) if (one.provider === providerId) one.controller.abort();
     },
   };
 }

@@ -1,0 +1,12 @@
+[
+  {
+    "id": "qwen38",
+    "label": "Qwen3.8 Flash Next",
+    "baseUrl": "http://127.0.0.1:8888",
+    "model": "qwen3.8-flash-next",
+    "vision": true,
+    "start": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "qwen38-flash-supervisor.service"],
+    "stop": ["/usr/bin/sudo", "-n", "/opt/ai/qwen38-flash-next-tensorfold-v1/stop.sh"],
+    "startTimeoutSec": 2100
+  }
+]

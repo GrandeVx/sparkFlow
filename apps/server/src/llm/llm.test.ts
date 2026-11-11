@@ -44,6 +44,7 @@ const studioDown: StudioClient = {
   cancel: () => Promise.reject(new TypeError('fetch failed')),
   file: async (file) => ({ type: 'image/png', data: new TextEncoder().encode(`png:${file}`).buffer }),
   probe: () => Promise.reject(new TypeError('fetch failed')),
+  releaseMemory: () => Promise.reject(new TypeError('fetch failed')),
 };
 const dataUrl = (file: string) => `data:image/png;base64,${Buffer.from(`png:${file}`).toString('base64')}`;
 const request = (params: Record<string, unknown>) => ({ kind: 'llm', target: 'llm' as const, params: { provider: 'qwen38', model: 'qwen3.8-flash-next', images: [], ...params } });
@@ -134,6 +135,17 @@ describe('LLM client', () => {
     expect(await refused('http://llm.test/?x=1')).toThrow(/no credentials, query or hash/);
     expect(await refused('http://llm.test/#x')).toThrow(/no credentials, query or hash/);
     expect(await refused('http://llm.test:8888/v1/')).toThrow(/ends before \/v1/);
+    const commands = async (extra: Record<string, unknown>) => {
+      await writeFile(path.join(dir, 'bad.json'), JSON.stringify([{ ...qwen, ...extra }]));
+      return () => loadProviders(path.join(dir, 'bad.json'));
+    };
+    expect(await commands({ start: 'systemctl start x', stop: ['/bin/true'] })).toThrow(/Invalid LLM provider file/);
+    expect(await commands({ start: ['systemctl', 'start'], stop: ['/bin/true'] })).toThrow(/absolute path/);
+    expect(await commands({ start: ['/bin/true'] })).toThrow(/start and stop come together/);
+    expect(await commands({ startTimeoutSec: 60 })).toThrow(/startTimeoutSec needs start/);
+    expect((await commands({ start: ['/bin/true'], stop: ['/bin/false', 'x'], startTimeoutSec: 60 }))()).toMatchObject([
+      { start: ['/bin/true'], stop: ['/bin/false', 'x'], startTimeoutSec: 60 },
+    ]);
     expect(loadProviders(path.join(dir, 'missing.json'))).toEqual([]);
     expect((await refused('http://llm.test/api'))()).toMatchObject([{ baseUrl: 'http://llm.test/api' }]);
     await writeFile(path.join(dir, 'broken.json'), '[{');
@@ -221,6 +233,17 @@ describe('runner: an LLM node', () => {
     expect(await runner.cancel(flowId, 'l')).toMatchObject({ status: 202 });
     await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('cancelled'));
     expect((await nodeOf())?.pendingJob).toBeUndefined();
+  });
+
+  it("counts and cancels a provider's requests in flight, for a stop of the service", async () => {
+    const runner = runnerWith(openai({ hold: true }));
+    await runner.run(flowId, 'l');
+    expect([runner.llmRuns('qwen38'), runner.llmRuns('small')]).toEqual([1, 0]);
+    runner.cancelLlm('small');
+    expect(runner.llmRuns('qwen38')).toBe(1);
+    runner.cancelLlm('qwen38');
+    await vi.waitFor(async () => expect((await nodeOf())?.generations[0]?.status).toBe('cancelled'));
+    expect(runner.llmRuns('qwen38')).toBe(0);
   });
 
   it('lists providers with whether each answers, without their address', async () => {

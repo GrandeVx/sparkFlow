@@ -1,0 +1,35 @@
+# Spark Flow: the node-canvas UI in front of Imagination Studio. Install as /etc/systemd/system/spark-flow.service.
+[Unit]
+Description=Spark Flow (node-canvas UI for Imagination Studio)
+# HOST is the tailnet address: it exists once Tailscale is up.
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+User=ascentgx10
+Group=ascentgx10
+WorkingDirectory=/opt/ai/spark-flow/apps/server
+EnvironmentFile=/etc/spark-flow.env
+# Runs TypeScript through tsx (a dependency of apps/server); no server build. The same as `pnpm start`.
+ExecStart=/usr/local/bin/node --import tsx src/index.ts
+Restart=on-failure
+RestartSec=5
+# 78: the config is invalid (the log says why); restarting would not help.
+RestartPreventExitStatus=78
+# The server ends in-flight requests within 5 s of SIGTERM.
+TimeoutStopSec=15
+
+# Hardening that leaves sudo working: the LLM's Start and Stop run `sudo -n` (see spark-flow.sudoers), so
+# NoNewPrivileges= and every option that implies it for a non-root user (SystemCallFilter=, RestrictSUIDSGID=,
+# PrivateDevices=, ProtectKernel*=, LockPersonality=, MemoryDenyWriteExecute=, ...) are left out. Without LLM
+# commands in the providers file, they can be added.
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+ReadOnlyPaths=/opt/ai/spark-flow
+ReadWritePaths=/srv/ai/spark-flow/data
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

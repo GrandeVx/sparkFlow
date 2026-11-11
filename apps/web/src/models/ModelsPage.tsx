@@ -1,8 +1,9 @@
-import { modelGroups, statusText, type Install, type ModelInfo } from '@spark-flow/core';
+import { modelGroups, statusText, type Install, type LlmProviderView, type ModelInfo } from '@spark-flow/core';
 import { useQuery } from '@tanstack/react-query';
 import { Check, Copy, HardDrive, TriangleAlert } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { capabilitiesQuery, discoverQuery, useLlmProviders, useSoundState, useStorage } from '../api/studio';
+import { ServiceBadge } from '../llm/ServiceControl';
 import { PageTitle } from '../shell/Shell';
 import { copyText, selectText } from '../ui/clipboard';
 
@@ -91,7 +92,8 @@ const statusTone: Record<ModelInfo['status'], string> = {
   stopped: 'text-fg-subtle border border-line',
 };
 
-function Model({ model }: { model: ModelInfo }) {
+// `provider`: an LLM the server starts and stops; its state and control take the badge's place.
+function Model({ model, provider }: { model: ModelInfo; provider?: LlmProviderView | undefined }) {
   return (
     <div className="px-5 py-4">
       <div className="flex items-baseline gap-3">
@@ -99,7 +101,11 @@ function Model({ model }: { model: ModelInfo }) {
         {model.note && <span className="min-w-0 truncate text-[13px] text-fg-subtle">{model.note}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-3">
           {model.sizeGb !== undefined && <span className="text-[13px] text-fg-muted tabular-nums">{model.sizeGb} GB</span>}
-          <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${statusTone[model.status]}`}>{statusText[model.status]}</span>
+          {provider?.service ? (
+            <ServiceBadge provider={provider} service={provider.service} />
+          ) : (
+            <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${statusTone[model.status]}`}>{statusText[model.status]}</span>
+          )}
         </span>
       </div>
       {model.detail && <p className="mt-1 text-[13px] text-fg-muted">{model.detail}</p>}
@@ -110,7 +116,7 @@ function Model({ model }: { model: ModelInfo }) {
 }
 
 // Every model Studio knows, grouped by what it makes, with its state, size, licence and install command, and the
-// configured LLMs. Read-only: installing and deleting from here come later.
+// configured LLMs, with Start and Stop for those the server starts. Installing and deleting from here come later.
 export function ModelsPage() {
   const caps = useQuery(capabilitiesQuery);
   const discover = useQuery(discoverQuery);
@@ -133,7 +139,7 @@ export function ModelsPage() {
             <h2 className="mb-3 text-[17px] font-medium text-fg">{group.label}</h2>
             <div className="divide-y divide-line rounded-node border border-line bg-node">
               {group.models.map((model) => (
-                <Model key={model.id} model={model} />
+                <Model key={model.id} model={model} provider={group.id === 'llm' ? providers?.find((one) => one.id === model.id) : undefined} />
               ))}
             </div>
           </section>

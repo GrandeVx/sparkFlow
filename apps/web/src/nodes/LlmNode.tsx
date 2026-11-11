@@ -4,6 +4,7 @@ import { Check, CircleSlash, Copy, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { useLlmProviders } from '../api/studio';
 import type { CanvasNode } from '../flow/convert';
+import { ServiceStrip, useServiceControl } from '../llm/ServiceControl';
 import { PromptEditor } from '../mentions/PromptEditor';
 import { shownGeneration } from '../run/history';
 import { useRuns } from '../run/runs';
@@ -46,12 +47,19 @@ function CopyAnswer({ text }: { text: string }) {
 }
 
 // An LLM: the answer on top, as selectable text with its history; the prompt and Run below; the model (a configured
-// provider) in the params bar. A provider that is not running says so before Run is pressed.
+// provider) in the params bar. A provider that is not running says so before Run is pressed; one the server starts and
+// stops shows its state with Start or Stop, and Run offers to start it.
 export function LlmNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
   const providers = useLlmProviders();
   const viewing = useRuns((state) => state.viewing[id]);
   const run = useNodeRun(id, data);
   const provider = providers && llmProviderOf(data.params, providers);
+  const control = useServiceControl(provider);
+  const service = provider?.service;
+  const startFirst =
+    provider && (service?.state === 'stopped' || service?.state === 'failed')
+      ? () => control.ask('start', `${provider.label} is not running. Start it?`)
+      : undefined;
   const shown = shownGeneration({ ...data, id, type, position: { x: 0, y: 0 } }, viewing);
   const answer = shown?.assets.flatMap((asset) => (asset.type === 'text' ? [asset.text] : [])).join('\n\n');
 
@@ -104,7 +112,8 @@ export function LlmNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
           No LLM is configured on the server.
         </p>
       )}
-      {provider && !provider.reachable && (
+      {provider && service && <ServiceStrip label={provider.label} service={service} control={control} />}
+      {provider && !service && !provider.reachable && (
         <p role="status" className="flex items-center gap-2 border-t border-line px-4 py-2 text-xs text-fg-muted">
           <CircleSlash className="size-3.5 shrink-0" strokeWidth={1.75} />
           {provider.label} is not running. Start it on the Spark to run this node.
@@ -112,7 +121,7 @@ export function LlmNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
       )}
       <div className="relative flex items-end gap-3 border-t border-line p-3.5 pl-4">
         <PromptEditor id={id} value={data.prompt} placeholder="Ask anything" />
-        <RunButton id={id} run={run} />
+        <RunButton id={id} run={run} {...(startFirst ? { onRun: startFirst } : {})} />
         <TextInputs nodeId={id} ports={textInputs(type)} />
       </div>
       <RunError id={id} error={run.error} />

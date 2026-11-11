@@ -15,6 +15,8 @@ const configSchema = z.object({
   DATA_DIR: z.string().min(1).default('./data'),
   // A JSON list of LLM providers (see llm-providers.example.json).
   LLM_PROVIDERS_FILE: z.string().min(1).default('./llm-providers.json'),
+  // The built web app (apps/web/dist) to serve; unset in dev, where Vite serves it.
+  WEB_DIR: z.string().min(1).optional(),
 });
 
 export type Config = {
@@ -24,6 +26,7 @@ export type Config = {
   allowedHosts: readonly string[];
   dataDir: string;
   llmProvidersFile: string;
+  webDir: string | undefined;
 };
 
 function parseHosts(list: string): string[] {
@@ -38,7 +41,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!parsed.success) {
     throw new Error(`Invalid environment: ${z.prettifyError(parsed.error)}`);
   }
-  const { STUDIO_URL, PORT, HOST, ALLOWED_HOSTS, DATA_DIR, LLM_PROVIDERS_FILE } = parsed.data;
+  const { STUDIO_URL, PORT, HOST, ALLOWED_HOSTS, DATA_DIR, LLM_PROVIDERS_FILE, WEB_DIR } = parsed.data;
   const defaults = ['127.0.0.1', 'localhost', ...(wildcardHosts.has(HOST) ? [] : [HOST])];
   return {
     studioUrl: STUDIO_URL.replace(/\/+$/, ''),
@@ -47,5 +50,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     allowedHosts: [...new Set(parseHosts(ALLOWED_HOSTS ?? defaults.join(',')))],
     dataDir: DATA_DIR,
     llmProvidersFile: LLM_PROVIDERS_FILE,
+    webDir: WEB_DIR,
   };
 }

@@ -110,6 +110,25 @@ describe('csrf guard', () => {
   });
 });
 
+describe('the guard on the Spark, port 7880', () => {
+  const names = ['gx10-spark', '100.64.0.7', 'gx10-spark.tail1234.ts.net'];
+  const spark = () => createApp({ studioUrl, allowedHosts: names, fetch: async () => Response.json({ ok: true }) });
+
+  it('takes a same-origin write by each name the Spark is reached by', async () => {
+    for (const name of names) {
+      const res = await spark().request('/api/estimate', post({ host: `${name}:7880`, origin: `http://${name}:7880` }));
+      expect(res.status, name).toBe(200);
+    }
+  });
+
+  it('rejects a write from another of its names, another port, or a name not listed', async () => {
+    const app = spark();
+    expect((await app.request('/api/estimate', post({ host: '100.64.0.7:7880', origin: 'http://gx10-spark:7880' }))).status).toBe(403);
+    expect((await app.request('/api/estimate', post({ host: 'gx10-spark:7880', origin: 'http://gx10-spark:7870' }))).status).toBe(403);
+    expect((await app.request('/api/state', { headers: { host: 'localhost:7880' } })).status).toBe(403);
+  });
+});
+
 describe('forwarding', () => {
   it('forwards only allowlisted request headers', async () => {
     const { app, calls } = setup();

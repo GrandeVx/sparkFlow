@@ -17,7 +17,7 @@ import { z } from 'zod';
 const jobStateSchema = studioJobSchema.pick({ id: true, status: true, outputs: true, error: true });
 export type JobState = z.infer<typeof jobStateSchema>;
 // One odd entry must not hide the others.
-const listedSchema = z.array(z.looseObject({ id: z.string(), title: z.string().catch('') }));
+const listedSchema = z.array(z.looseObject({ id: z.string(), title: z.string().catch(''), status: z.string().catch('') }));
 
 export type Refused = { ok: false; status: number; error: string };
 
@@ -26,7 +26,7 @@ export type StudioClient = {
   // `title` is stored as the job's title, so the job can be found in `jobs()` if this answer is lost.
   submit(request: StudioRequest, title: string): Promise<{ ok: true; id: string } | Refused>;
   // Every job Studio holds (in memory, since it started).
-  jobs(): Promise<{ id: string; title: string }[]>;
+  jobs(): Promise<{ id: string; title: string; status: string }[]>;
   // null: Studio does not know the job.
   job(id: string): Promise<JobState | null>;
   cancel(id: string): Promise<{ ok: true } | Refused>;
@@ -35,6 +35,8 @@ export type StudioClient = {
   // What ffprobe says of a file under Studio's data folder. Throws Studio's reason when it cannot read it as media, or
   // that Studio is unreachable or slow, in words a node can show.
   probe(path: string): Promise<StudioProbe>;
+  // Asks Studio to give back what its idle modules hold (see memory.ts): a fixed, empty request.
+  releaseMemory(): Promise<{ ok: true } | Refused>;
 };
 
 // The routes of requests that are not `POST /api/jobs` (see requestTargets).
@@ -130,6 +132,10 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
       });
       if (!res.ok) throw new Error((await refused(res)).error);
       return studioProbeSchema.parse(await res.json());
+    },
+    async releaseMemory() {
+      const res = await post('/api/memory/release', {}, 60_000);
+      return res.ok ? { ok: true } : refused(res);
     },
   };
 }

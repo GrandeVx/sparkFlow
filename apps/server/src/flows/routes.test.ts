@@ -14,6 +14,8 @@ const runner: Runner = {
   cancel: async () => ({ status: 409, body: { error: 'This node is not running' } }),
   reattach: async () => undefined,
   release: vi.fn(async () => undefined),
+  llmRuns: () => 0,
+  cancelLlm: () => undefined,
 };
 const json = (method: string, body: unknown, headers: Record<string, string> = {}) => ({
   method,

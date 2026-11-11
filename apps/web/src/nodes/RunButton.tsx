@@ -6,11 +6,11 @@ import type { NodeRun } from './useNodeRun';
 const half = 'h-full focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none disabled:opacity-50';
 
 // Run and its dropdown (Run, Run from here); Cancel in its place while the node runs, which on a step of a "Run from
-// here" cancels the whole chain. While a chain will run the node, it cannot run alone.
-export function RunButton({ id, run }: { id: string; run: NodeRun }) {
+// here" cancels the whole chain. While a chain will run the node, it cannot run alone. `onRun` in place of a run, for
+// a node that cannot run now (an LLM that is stopped offers to start it).
+export function RunButton({ id, run, onRun = () => void runNode(id) }: { id: string; run: NodeRun; onRun?: () => void }) {
   const { running, chained } = run;
   const busy = run.starting || chained;
-  const onRun = () => void runNode(id);
   const onCancel = () => void cancelNode(id);
   if (running) {
     return (

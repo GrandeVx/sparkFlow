@@ -25,7 +25,8 @@ function fakeStudio() {
       put({ id, title, request, status: 'queued', outputs: [], error: null });
       return { ok: true, id };
     },
-    jobs: async () => [...jobs.values()].map(({ id, title }) => ({ id, title })),
+    jobs: async () => [...jobs.values()].map(({ id, title, status }) => ({ id, title, status })),
+    releaseMemory: async () => ({ ok: true }),
     job: async (id) => {
       const job = jobs.get(id);
       if (job === undefined || job.status !== 'queued' || held.has(nameOf(job.title))) return job ?? null;

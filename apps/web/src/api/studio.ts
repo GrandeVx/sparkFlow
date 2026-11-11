@@ -71,12 +71,17 @@ export function useJob(jobId: string | undefined): StudioJobView | undefined {
   }).data;
 }
 
-// The configured LLMs and whether each answers now; read again every half minute, so a started one shows up.
+export const llmProvidersKey = ['llm', 'providers'];
+const changing = (providers: readonly LlmProviderView[] | undefined) =>
+  providers?.some((one) => one.service?.state === 'starting' || one.service?.state === 'stopping') === true;
+
+// The configured LLMs and whether each answers now; read again every half minute, so a started one shows up, and
+// every 3 s while one the server starts or stops is on its way.
 export function useLlmProviders(): LlmProviderView[] | undefined {
   return useQuery({
-    queryKey: ['llm', 'providers'],
+    queryKey: llmProvidersKey,
     queryFn: async () => z.array(llmProviderViewSchema).parse(await get('/app-api/llm/providers')),
-    refetchInterval: 30_000,
+    refetchInterval: (query) => (changing(query.state.data) ? 3000 : 30_000),
   }).data;
 }
 

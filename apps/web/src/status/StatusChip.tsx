@@ -1,5 +1,6 @@
-import type { StudioTelemetry } from '@spark-flow/core';
+import { llmWarnings, type StudioTelemetry } from '@spark-flow/core';
 import { Cpu, LoaderCircle, TriangleAlert } from 'lucide-react';
+import { useLlmProviders } from '../api/studio';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover';
 import { useLive } from './live';
 
@@ -37,22 +38,26 @@ export function glance(telemetry: StudioTelemetry) {
 }
 
 // The Spark at a glance, from Studio's telemetry: GPU load, memory used, temperature and the queue; power, free disk
-// and Studio's own warnings in a popover. Amber only when Studio warns.
+// and Studio's own warnings in a popover. Amber only when Studio warns, or an LLM we start holds the memory.
 export function StatusChip() {
+  const llm = llmWarnings(useLlmProviders());
   const telemetry = useLive((state) => state.telemetry);
   const connected = useLive((state) => state.connected);
   if (telemetry === null) {
     return <span className="flex items-center gap-2 px-2.5 text-[13px] text-fg-subtle">{connected ? 'Spark' : 'Connecting to the Spark…'}</span>;
   }
   const { gpu, memory, disk, warnings } = telemetry;
-  const { used, busy, warn, parts } = glance(telemetry);
+  const seen = glance(telemetry);
+  const { used, busy, parts } = seen;
+  const all = [...llm, ...warnings];
+  const warn = all.length > 0;
 
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={`Spark status: ${[...parts, busy ?? 'idle', ...(warn ? [`${warnings.length} warning${warnings.length === 1 ? '' : 's'} from Studio`] : [])].join(', ')}`}
+          aria-label={`Spark status: ${[...parts, busy ?? 'idle', ...llm, ...(seen.warn ? [`${warnings.length} warning${warnings.length === 1 ? '' : 's'} from Studio`] : [])].join(', ')}`}
           className={`flex h-9 items-center gap-2 rounded-lg px-2.5 text-[13px] tabular-nums hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none data-[state=open]:bg-hover ${
             warn ? 'text-warning' : 'text-fg-muted'
           } ${connected ? '' : 'opacity-50'}`}
@@ -76,7 +81,7 @@ export function StatusChip() {
         {known(disk?.free_gb) && <Row label="Free disk" value={`${Math.round(disk.free_gb)} GB`} />}
         <Row label="Jobs" value={busy ?? 'Idle'} />
         {telemetry.jobs?.current?.title && <span className="truncate text-xs text-fg-subtle">Now: {telemetry.jobs.current.title}</span>}
-        {warnings.map((warning) => (
+        {all.map((warning) => (
           <p key={warning} className="mt-1 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning">
             {warning}
           </p>
