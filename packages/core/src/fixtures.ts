@@ -30,6 +30,8 @@ export const caps: Capabilities = capabilitiesSchema.parse({
     why: '',
     models: [{ id: 'qwen', label: 'Qwen 2.1 Turbo', note: '8 steps' }],
     pictures: 10,
+    angle_lora: 'qwen-multiple-angles',
+    directions: [{ id: 'front' }, { id: 'back' }],
   },
   // Trimmed from the live `/api/voice/state` and `/api/music/state`.
   voice: {
@@ -96,6 +98,16 @@ export function okGeneration(id: string, assets: Generation['assets']): Generati
 
 export function node(id: string, type: FlowNode['type'], extra: Partial<FlowNode> = {}): FlowNode {
   return { id, type, name: id, position: { x: 0, y: 0 }, prompt: '', params: {}, generations: [], ...extra };
+}
+
+// A Character node with `pictures` (face, front, back), and a Place node with a plate, both from the library.
+export function characterNode(id: string, name: string, pictures: string[], voice?: string): FlowNode {
+  const entry = { kind: 'character' as const, id: `e-${id}`, name, description: 'A woman in a red coat.', pictures, updatedAt: '2026-11-10T10:00:00.000Z' };
+  return node(id, 'character', { name, entry: voice === undefined ? entry : { ...entry, voice } });
+}
+export function placeNode(id: string, name: string, plate: string): FlowNode {
+  const entry = { kind: 'place' as const, id: `e-${id}`, name, description: 'A tiled kitchen at dawn', pictures: [plate], updatedAt: '2026-11-10T10:00:00.000Z' };
+  return node(id, 'place', { name, entry });
 }
 
 // An Image node with one picture `<id>.png`.

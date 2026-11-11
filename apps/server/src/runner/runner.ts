@@ -2,10 +2,13 @@ import {
   buildCompositionRequest,
   buildLlmRequest,
   buildRequest,
+  composeBody,
   inputsHash,
   limiter,
   resolveInputs,
   runInputs,
+  type Built,
+  type ComposeBody,
   type Flow,
   type FlowNode,
   type Capabilities,
@@ -271,6 +274,18 @@ export function createRunner({
     return buildCompositionRequest(node, edges, Object.fromEntries(probes), caps);
   }
 
+  // A Video node with Character or Place references: once the request is valid, Studio writes its prompt.
+  async function composed(built: Built, body: ComposeBody | null): Promise<Built> {
+    if (!built.ok || body === null) return built;
+    try {
+      const prompt = await studio.compose(body);
+      return { ok: true, request: { ...built.request, params: { ...built.request.params, prompt } } };
+    } catch (error) {
+      console.error('[runner] composing a prompt failed:', error);
+      return { ok: false, errors: [`Studio did not write the prompt for the references: ${errorText(error)}`] };
+    }
+  }
+
   const refusal = (problems: InputProblem[]) => fail(400, problems.map((problem) => problem.reason).join('; '), problems);
 
   // An LLM node: no Studio job and no Studio needed, unless it is shown pictures. Nothing is recorded when the LLM
@@ -326,7 +341,10 @@ export function createRunner({
     // A run without a seed of its own gets a fresh one, so each run is a new take.
     const own = node.params['seed'];
     const seeded = own === undefined || own === '' ? { ...node, params: { ...node.params, seed: seed() } } : node;
-    const built = node.type === 'composition' ? await buildComposition(flow, node, caps) : buildRequest(seeded, inputs, caps);
+    const built =
+      node.type === 'composition'
+        ? await buildComposition(flow, node, caps)
+        : await composed(buildRequest(seeded, inputs, caps), composeBody(flow, nodeId));
     if (!built.ok) return fail(400, built.errors.join('; '));
     // Checked last, so as little time as possible passes before the claim.
     const blocked = await studioBlocked();

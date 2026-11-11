@@ -71,6 +71,9 @@ export const editSizes: Choice[] = [
   { value: 1280, label: '≈1280 px', note: 'About 1280 × 1280 pixels, slower' },
 ];
 
+// Whether a "WxH" size is at most 16 megapixels, the most a MiniMax H3 Image edit takes.
+const editable = (size: string) => size.split('x').map(Number).reduce((a, b) => a * b, 1) <= 16_000_000;
+
 // The value a node uses for `name`: its own while Studio still offers it, else Studio's default; null when Studio
 // offers none. The params bar shows it and the adapter sends it, so what is shown is what runs.
 export function paramValue(
@@ -143,7 +146,13 @@ function params(type: NodeType, caps: Capabilities, editing: boolean, chosen: Pa
   const { state } = caps;
   switch (type) {
     case 'image': {
-      if (editing) return { image_model: spec(editModels(caps)), size: spec(editSizes) };
+      if (editing) {
+        const model = spec(editModels(caps));
+        // MiniMax H3 Image edits at a size asked for, up to 16 megapixels (Studio's note in /api/edit/state).
+        const h3 = paramValue(chosen, 'image_model', model) === h3ImageModel;
+        const sizes = h3 ? pictureSizes(h3ImageModel).filter((one) => editable(String(one.value))) : editSizes;
+        return { image_model: model, size: spec(sizes) };
+      }
       const model = spec(models(state.image_models));
       const chosenModel = paramValue(chosen, 'image_model', model);
       return { image_model: model, size: spec(pictureSizes(chosenModel === null ? null : String(chosenModel))) };
@@ -191,6 +200,8 @@ function params(type: NodeType, caps: Capabilities, editing: boolean, chosen: Pa
     case 'llm':
     case 'text':
     case 'upload':
+    case 'character':
+    case 'place':
       return {};
   }
 }

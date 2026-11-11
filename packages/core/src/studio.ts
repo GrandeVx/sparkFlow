@@ -60,6 +60,9 @@ export const studioEditStateSchema = z.looseObject({
   pictures: limitSchema,
   // Qwen-Image 2.1's 40-step base model is installed, which an edit runs for `image_model: "qwen-full"`.
   base: z.boolean().default(false),
+  // The image LoRA an edit needs to turn the camera (`angles`), and the directions it takes.
+  angle_lora: z.string().optional().catch(undefined),
+  directions: z.array(z.looseObject({ id: z.string() })).optional().catch(undefined),
 });
 
 // A numeric setting's [lowest, highest].

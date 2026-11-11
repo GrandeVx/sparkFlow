@@ -1,5 +1,5 @@
 import type { Flow, FlowNode, StudioRequest } from '@spark-flow/core';
-import { caps, edge, flow as makeFlow, node, pictureNode } from '@spark-flow/core/fixtures';
+import { caps, characterNode, edge, flow as makeFlow, node, pictureNode } from '@spark-flow/core/fixtures';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -27,6 +27,7 @@ function fakeStudio() {
     },
     jobs: async () => [...jobs.values()].map(({ id, title, status }) => ({ id, title, status })),
     releaseMemory: async () => ({ ok: true }),
+    compose: async (body) => `composed for ${body.references}: ${String(body.fields['scene'])}`,
     job: async (id) => jobs.get(id) ?? null,
     cancel: async (id) => {
       const job = jobs.get(id);
@@ -138,6 +139,13 @@ describe('runner: a run', () => {
       kind: 'video',
       params: { prompt: 'slow push in', preset: 'custom', width: 1376, height: 768, quality: 'fh8', seconds: 5, seed: 17, preview: true, image: 'scouts/p.png' },
     });
+  });
+
+  it("sends the prompt Studio composes for a character's pictures, in their declared order", async () => {
+    const mara = characterNode('m', 'Mara', ['faces/m.png', 'fronts/m.png']);
+    await seed([mara, node('v', 'video', { prompt: '{{edge:m-v-refs}} waves', params: { seed: 1 } })], [edge('m', 'v', 'refs')]);
+    expect(await runnerOf().run(flowId, 'v')).toMatchObject({ status: 202 });
+    expect(studio.sent[0]?.params).toMatchObject({ prompt: 'composed for 1: <Subject 1> waves', references: ['faces/m.png', 'fronts/m.png'] });
   });
 
   it("exports a Composition node's clips with the lengths Studio probed, in the node's order", async () => {

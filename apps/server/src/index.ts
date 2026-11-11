@@ -1,8 +1,12 @@
 import { serve } from '@hono/node-server';
+import { characterSchema, placeSchema } from '@spark-flow/core';
 import type { Server } from 'node:http';
+import path from 'node:path';
 import { createApp } from './app';
 import { loadConfig } from './config';
 import { createFlowStore } from './flows/store';
+import { createEntryStore } from './library/store';
+import { createWorkshop } from './library/workshop';
 import { llmClient, loadProviders } from './llm/client';
 import { runCommand } from './llm/command';
 import { llmServices } from './llm/service';
@@ -22,10 +26,25 @@ function start() {
   const studio = studioClient(config.studioUrl, fetch);
   const llm = llmClient(loadProviders(config.llmProvidersFile), fetch, studio.file);
   // The runner gives Studio no work while an LLM loads; the services ask the runner what it has in Studio.
-  const runner = createRunner({ store, studio, llm, signal: shutdown.signal, studioBlocked: () => services.loading() });
-  const services = llmServices({ providers: llm.providers, reachable: llm.reachable, studio, runs: runner, run: runCommand });
-  const app = createApp({ ...config, flows: { store, runner }, llm, llmServices: services });
-  return { config, app, runner };
+  const studioBlocked = () => services.loading();
+  const runner = createRunner({ store, studio, llm, signal: shutdown.signal, studioBlocked });
+  // The library's pictures: their own flows (one per entry, under <DATA_DIR>/library) and runner, sharing the store
+  // and so its locks.
+  const pictures = createFlowStore(path.join(config.dataDir, 'library'));
+  const pictureRunner = createRunner({ store: pictures, studio, signal: shutdown.signal, studioBlocked });
+  const library = {
+    characters: createEntryStore(config.dataDir, 'characters', characterSchema),
+    places: createEntryStore(config.dataDir, 'places', placeSchema),
+    workshop: createWorkshop(pictures, pictureRunner),
+  };
+  const runs = {
+    llmRuns: runner.llmRuns,
+    cancelLlm: runner.cancelLlm,
+    studioActivity: async () => (await runner.studioActivity()) ?? (await pictureRunner.studioActivity()),
+  };
+  const services = llmServices({ providers: llm.providers, reachable: llm.reachable, studio, runs, run: runCommand });
+  const app = createApp({ ...config, flows: { store, runner }, library, llm, llmServices: services });
+  return { config, app, runners: [runner, pictureRunner] };
 }
 
 let started: ReturnType<typeof start>;
@@ -35,7 +54,7 @@ try {
   console.error(`[server] cannot start: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(EX_CONFIG);
 }
-const { config, app, runner } = started;
+const { config, app, runners } = started;
 
 // requestTimeout 0: uploads up to 512 MB over Tailscale can outlast Node's 300 s default.
 const server = serve(
@@ -50,7 +69,9 @@ server.on('error', (error) => {
   process.exit(1);
 });
 
-runner.reattach().catch((error: unknown) => console.error('[runner] re-attaching to pending jobs failed:', error));
+for (const runner of runners) {
+  runner.reattach().catch((error: unknown) => console.error('[runner] re-attaching to pending jobs failed:', error));
+}
 
 // Stops taking connections, lets requests in flight end, and cuts what is left after GRACE_MS. Runs, chains and
 // pending jobs are in the flow files: the next start picks them up.

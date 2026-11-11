@@ -45,6 +45,7 @@ const studioDown: StudioClient = {
   file: async (file) => ({ type: 'image/png', data: new TextEncoder().encode(`png:${file}`).buffer }),
   probe: () => Promise.reject(new TypeError('fetch failed')),
   releaseMemory: () => Promise.reject(new TypeError('fetch failed')),
+  compose: () => Promise.reject(new TypeError('fetch failed')),
 };
 const dataUrl = (file: string) => `data:image/png;base64,${Buffer.from(`png:${file}`).toString('base64')}`;
 const request = (params: Record<string, unknown>) => ({ kind: 'llm', target: 'llm' as const, params: { provider: 'qwen38', model: 'qwen3.8-flash-next', images: [], ...params } });

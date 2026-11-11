@@ -27,6 +27,7 @@ function fakeStudio() {
     },
     jobs: async () => [...jobs.values()].map(({ id, title, status }) => ({ id, title, status })),
     releaseMemory: async () => ({ ok: true }),
+    compose: async (body) => `composed for ${body.references}: ${String(body.fields['scene'])}`,
     job: async (id) => {
       const job = jobs.get(id);
       if (job === undefined || job.status !== 'queued' || held.has(nameOf(job.title))) return job ?? null;

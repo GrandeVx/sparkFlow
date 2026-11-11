@@ -3,6 +3,8 @@ import { CanvasPage } from './canvas/CanvasPage';
 import { LeftSaves } from './flow/LeftSaves';
 import { FlowsPage } from './flows/FlowsPage';
 import { HomePage } from './home/HomePage';
+import { EntryPage } from './library/EntryPage';
+import { LibraryPage } from './library/LibraryPage';
 import { ModelsPage } from './models/ModelsPage';
 import { NotFound } from './shell/NotFound';
 import { Shell } from './shell/Shell';
@@ -30,6 +32,14 @@ function Switches() {
           <Switch>
             <Route path="/" component={HomePage} />
             <Route path="/flows" component={FlowsPage} />
+            <Route path="/characters">
+              <LibraryPage kind="character" />
+            </Route>
+            <Route path="/characters/:id">{({ id }) => <EntryPage key={id} kind="character" id={id} />}</Route>
+            <Route path="/places">
+              <LibraryPage kind="place" />
+            </Route>
+            <Route path="/places/:id">{({ id }) => <EntryPage key={id} kind="place" id={id} />}</Route>
             <Route path="/models" component={ModelsPage} />
             <Route path="/status" component={StatusPage} />
             <Route component={NotFound} />

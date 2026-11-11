@@ -9,6 +9,7 @@ import {
   studioRenderStateSchema,
   studioVoiceStateSchema,
   type Capabilities,
+  type ComposeBody,
   type StudioProbe,
   type StudioRequest,
 } from '@spark-flow/core';
@@ -38,6 +39,9 @@ export type StudioClient = {
   probe(path: string): Promise<StudioProbe>;
   // Asks Studio to give back what its idle modules hold (see memory.ts): a fixed, empty request.
   releaseMemory(): Promise<{ ok: true } | Refused>;
+  // The structured prompt Studio writes for a clip on reference pictures (`POST /api/compose`, see core's
+  // compose.ts). Writes nothing in Studio. Throws Studio's reason, or that it is unreachable.
+  compose(body: ComposeBody): Promise<string>;
 };
 
 // The routes of requests that are not `POST /api/jobs` (see requestTargets).
@@ -138,6 +142,11 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
     async releaseMemory() {
       const res = await post('/api/memory/release', {}, 60_000);
       return res.ok ? { ok: true } : refused(res);
+    },
+    async compose(body) {
+      const res = await post('/api/compose', body);
+      if (!res.ok) throw new Error((await refused(res)).error);
+      return z.looseObject({ prompt: z.string().min(1) }).parse(await res.json()).prompt;
     },
   };
 }

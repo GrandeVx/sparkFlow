@@ -6,7 +6,7 @@ import type { FlowStore } from './store';
 
 const createSchema = z.object({ name: z.string().trim().min(1).max(200).default('Untitled flow') });
 
-async function bodyOf<T>(c: Context, schema: z.ZodType<T>): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+export async function bodyOf<T>(c: Context, schema: z.ZodType<T>): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
   const text = await c.req.text();
   let json: unknown;
   try {

@@ -15,8 +15,9 @@ export type Replaced =
 export type FlowStore = {
   list(): Promise<FlowSummary[]>;
   get(id: string): Promise<Flow | null>;
-  // `content`: the graph to start from (a duplicate); empty without it.
-  create(name: string, content?: Pick<Flow, 'nodes' | 'edges' | 'viewport'>): Promise<Flow>;
+  // `content`: the graph to start from (a duplicate); empty without it. `id`: the flow's own (the library's flows of
+  // pictures share their entry's), whose stored flow is kept when there is one; a new one without it.
+  create(name: string, content?: Pick<Flow, 'nodes' | 'edges' | 'viewport'>, id?: string): Promise<Flow>;
   // A client save. It cannot remove a generation; the generation delete route does, as a runner-side write.
   replace(id: string, flow: Flow): Promise<Replaced>;
   // A runner write.
@@ -177,11 +178,10 @@ export function createFlowStore(dataDir: string): FlowStore {
       return file === null ? null : read(file, id);
     },
 
-    async create(name, content = { viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], edges: [] }) {
-      const id = randomUUID();
+    async create(name, content = { viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], edges: [] }, id = randomUUID()) {
       const flow: Flow = { schema: 1, id, name, updatedAt: now(), rev: 0, studioVersion: null, ...content };
-      const created = await withFile(id, null, (file) => write(file, flow));
-      if (created === null) throw new Error(`generated an invalid flow id ${id}`);
+      const created = await withFile(id, null, async (file) => (await read(file, id)) ?? write(file, flow));
+      if (created === null) throw new Error(`an invalid flow id ${id}`);
       return created;
     },
 

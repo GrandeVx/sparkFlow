@@ -1,4 +1,5 @@
 import type { Flow } from './flow';
+import { composeBody } from './compose';
 import { compositionKey } from './composition';
 import { resolveInputs, selectedGeneration } from './inputs';
 import { runInputs } from './mentions';
@@ -23,7 +24,8 @@ function hash(text: string): string {
 // out (so renaming a mentioned node counts), its params and looks, and what each port gets, in order. A changed upstream output
 // (another take selected, new text) changes it; the same output connected again by a new edge does not.
 // With `caps`, a Video node that runs at a smaller size than its own, Studio's limits being lower now, counts that
-// size too.
+// size too. A Video node whose references are declared to Studio (compose.ts) counts what it declares: the names and
+// descriptions of its characters and places.
 export function inputsHash(flow: Flow, nodeId: string, caps?: Capabilities): string {
   const { node, inputs } = runInputs(flow, nodeId);
   if (node === undefined) return '';
@@ -35,7 +37,18 @@ export function inputsHash(flow: Flow, nodeId: string, caps?: Capabilities): str
   // Looks only when there are some, so the outputs of nodes without them stay up to date.
   const looks = node.looks === undefined || node.looks.length === 0 ? [] : [node.looks];
   const fallback = caps && node.type === 'video' ? sizeFallback(caps, node.params) : null;
-  return hash(JSON.stringify([node.type, node.prompt, params, ports, ...looks, ...(fallback === null ? [] : [{ fallback }])]));
+  const composed = composeBody(flow, nodeId);
+  return hash(
+    JSON.stringify([
+      node.type,
+      node.prompt,
+      params,
+      ports,
+      ...looks,
+      ...(fallback === null ? [] : [{ fallback }]),
+      ...(composed === null ? [] : [{ composed }]),
+    ]),
+  );
 }
 
 // Whether the node's output was made from something other than what it would be made from now. False for a node

@@ -2,9 +2,14 @@ import type { Asset } from './assets';
 import type { Flow, FlowNode, Generation } from './flow';
 import { nodeType, type PortType } from './nodes';
 
-// The type a node gives, or null for an Upload node with no file yet.
+// The types a node gives: an Upload node its file's (none without one), any other its type's outputs.
+export function outputTypes(node: FlowNode): readonly PortType[] {
+  return node.type === 'upload' ? (node.asset === undefined ? [] : [node.asset.type]) : nodeType(node.type).outputs;
+}
+
+// The type a node gives first (its handle's colour), or null for an Upload node with no file yet.
 export function outputType(node: FlowNode): PortType | null {
-  return node.type === 'upload' ? (node.asset?.type ?? null) : (nodeType(node.type).outputs[0] ?? null);
+  return outputTypes(node)[0] ?? null;
 }
 
 export function selectedGeneration(node: FlowNode): Generation | undefined {
@@ -16,6 +21,13 @@ export function selectedGeneration(node: FlowNode): Generation | undefined {
 export function nodeOutput(node: FlowNode): Asset[] {
   if (node.type === 'text') return node.prompt.trim() === '' ? [] : [{ type: 'text', text: node.prompt }];
   if (node.type === 'upload') return node.asset === undefined ? [] : [node.asset];
+  if (node.type === 'character' || node.type === 'place') {
+    const { pictures = [], voice } = node.entry ?? {};
+    return [
+      ...pictures.map((path) => ({ type: 'image' as const, path })),
+      ...(voice === undefined ? [] : [{ type: 'audio' as const, path: voice }]),
+    ];
+  }
   return selectedGeneration(node)?.assets ?? [];
 }
 
@@ -28,16 +40,18 @@ export type Resolved = { inputs: ResolvedInputs; edges: ResolvedEdge[]; problems
 const typeWords: Record<PortType, string> = { image: 'a picture', video: 'a video', audio: 'a sound', text: 'a text' };
 
 // Why `one` gives a port of `type` nothing: an Upload node may hold a file of another type.
-const nothingYet = (one: FlowNode, type: PortType) =>
-  one.type === 'text'
-    ? `${one.name} is empty`
-    : one.type === 'upload'
-      ? one.asset === undefined
-        ? `${one.name} has no file yet`
-        : `${one.name} is not ${typeWords[type]}`
-      : `${one.name} has no generation yet`;
+function nothingYet(one: FlowNode, type: PortType): string {
+  if (one.type === 'text') return `${one.name} is empty`;
+  if (one.type === 'upload') return one.asset === undefined ? `${one.name} has no file yet` : `${one.name} is not ${typeWords[type]}`;
+  if (one.type === 'character' || one.type === 'place') {
+    if (one.entry === undefined) return `${one.name} has no ${one.type} chosen`;
+    return type === 'audio' ? `${one.name} has no voice with consent` : `${one.name} has no pictures yet`;
+  }
+  return `${one.name} has no generation yet`;
+}
 
-// For each input port of `nodeId`, the outputs of the nodes connected to it, in edge order; and the same per edge.
+// For each input port of `nodeId`, the outputs of the nodes connected to it, in edge order; and the same per edge. A
+// single port takes the first asset of its type an upstream node gives, a multi port all of them.
 export function resolveInputs(flow: Flow, nodeId: string): Resolved {
   const node = flow.nodes.find((one) => one.id === nodeId);
   if (node === undefined) return { inputs: {}, edges: [], problems: [{ port: '', node: nodeId, reason: 'No such node' }] };
@@ -47,9 +61,10 @@ export function resolveInputs(flow: Flow, nodeId: string): Resolved {
       .filter((edge) => edge.to.node === nodeId && edge.to.port === port.id)
       .flatMap((edge) => {
         const from = flow.nodes.find((one) => one.id === edge.from.node);
+        const given = from === undefined ? [] : nodeOutput(from).filter((asset) => asset.type === port.type);
         return from === undefined
           ? []
-          : [{ id: edge.id, port: port.id, type: port.type, from, assets: nodeOutput(from).filter((asset) => asset.type === port.type) }];
+          : [{ id: edge.id, port: port.id, type: port.type, from, assets: port.multi ? given : given.slice(0, 1) }];
       }),
   );
   return {

@@ -1,4 +1,4 @@
-import { Boxes, Cpu, House, LayoutGrid, LoaderCircle, Activity, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { Boxes, Cpu, House, LayoutGrid, LoaderCircle, Activity, MapPin, TriangleAlert, UserRound, type LucideIcon } from 'lucide-react';
 import { Link, useRoute } from 'wouter';
 import { glance } from '../status/StatusChip';
 import { useLive } from '../status/live';
@@ -61,6 +61,15 @@ export function Sidebar() {
         </NavLink>
         <NavLink href="/flows" icon={LayoutGrid}>
           Flows
+        </NavLink>
+      </div>
+      <span className="mt-7 mb-1.5 px-3 text-[13px] font-medium text-fg-subtle">Library</span>
+      <div className="flex flex-col gap-0.5">
+        <NavLink href="/characters" icon={UserRound}>
+          Characters
+        </NavLink>
+        <NavLink href="/places" icon={MapPin}>
+          Places
         </NavLink>
       </div>
       <span className="mt-7 mb-1.5 px-3 text-[13px] font-medium text-fg-subtle">Machine</span>

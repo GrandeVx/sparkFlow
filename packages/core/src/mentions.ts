@@ -1,6 +1,8 @@
 import type { Flow, FlowNode } from './flow';
 import { resolveInputs, type InputProblem, type ResolvedEdge, type ResolvedInputs } from './inputs';
 import { inputPort, promptPort, type NodeType } from './nodes';
+import { h3ImageModel } from './options';
+import { declareReferences } from './references';
 
 // A prompt refers to an incoming edge as `{{edge:<edgeId>}}`.
 const mentionPattern = /\{\{edge:([A-Za-z0-9_-]{1,64})\}\}/g;
@@ -10,8 +12,9 @@ export const mentionToken = (edgeId: string) => `{{edge:${edgeId}}}`;
 // A video's references (app/server.py references() and compose_references()): `<Picture N>` for the reference
 // pictures, `<Video N>` for the reference videos and `<Audio N>` for the sounds, where with `reference_video_sound`
 // each reference video's own sound is a reference too and is numbered first (<Audio 1> is <Video 1>'s sound), then the
-// audio clips. An edit (app/picture_edit.py): the model knows its pictures as image 1 (the edited one), image 2, ...
-// Any other port's media are called by the upstream node's name.
+// audio clips. An edit (app/picture_edit.py): Qwen knows its pictures as image 1 (the edited one), image 2, ...
+// When Character or Place nodes give a video's reference pictures, those are numbered as references.ts declares them:
+// a Character node is its `<Subject N>`. Any other port's media are called by the upstream node's name.
 type Namer = (index: number, edges: readonly ResolvedEdge[], node: FlowNode) => string;
 const namers: Partial<Record<NodeType, Record<string, Namer>>> = {
   video: {
@@ -22,13 +25,16 @@ const namers: Partial<Record<NodeType, Record<string, Namer>>> = {
       return `<Audio ${i + (node.params['reference_video_sound'] === true ? videos : 0)}>`;
     },
   },
-  image: { images: (i) => `image ${i}` },
+  // MiniMax H3 Image knows them as `<Picture N>` (Studio's note on it in /api/edit/state).
+  image: { images: (i, _, node) => (node.params['image_model'] === h3ImageModel ? `<Picture ${i}>` : `image ${i}`) },
 };
 
 // What a mention of `edge` reads as in the prompt.
 function mentionText(edge: ResolvedEdge, edges: readonly ResolvedEdge[], node: FlowNode): string {
   const texts = edge.assets.flatMap((asset) => (asset.type === 'text' ? [asset.text.trim()] : []));
   if (texts.length > 0) return texts.join('\n\n');
+  const declared = node.type === 'video' && edge.port === 'refs' ? declareReferences(edges)?.labels[edge.id] : undefined;
+  if (declared) return declared;
   const namer = namers[node.type]?.[edge.port];
   if (namer === undefined) return edge.from.name;
   const before = edges
@@ -68,6 +74,7 @@ export function resolveMentions(node: FlowNode, edges: readonly ResolvedEdge[]):
 // What a run of `nodeId` is built from: the node with its mentions written out, and its inputs, where text that the
 // prompt mentions is used there only: it is not also put before the prompt, nor sent through its own port (an LLM's
 // context, a song's lyrics). Mentioned pictures, videos and sounds still go through their ports: the mention names them.
+// A video's reference pictures from Character and Place nodes go in the order references.ts declares them.
 export function runInputs(
   flow: Flow,
   nodeId: string,
@@ -79,10 +86,16 @@ export function runInputs(
   const used = resolved.edges.filter(
     (edge) => !(mentions.mentioned.includes(edge.id) && inputPort(node.type, edge.port)?.type === 'text'),
   );
+  const declared = node.type === 'video' ? declareReferences(resolved.edges) : null;
   return {
     node: { ...node, prompt: mentions.prompt },
     inputs: Object.fromEntries(
-      Object.keys(resolved.inputs).map((port) => [port, used.filter((edge) => edge.port === port).flatMap((edge) => edge.assets)]),
+      Object.keys(resolved.inputs).map((port) => [
+        port,
+        port === 'refs' && declared !== null
+          ? declared.pictures.map((path) => ({ type: 'image' as const, path }))
+          : used.filter((edge) => edge.port === port).flatMap((edge) => edge.assets),
+      ]),
     ),
     problems: [...resolved.problems, ...mentions.problems],
   };

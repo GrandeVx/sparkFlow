@@ -13,7 +13,9 @@ export type PortDef = {
   max?: (caps: Capabilities) => number;
 };
 
-// `outputs` lists the types a node can produce; an Upload node's actual type is its file's.
+// `outputs` lists the types a node can produce; an Upload node's actual type is its file's. A node may give several
+// assets, of one type or more (a Character node's pictures and voice): a multi port takes all of those of its type,
+// a single port the first (inputs.ts).
 export type NodeTypeDef = { inputs: readonly PortDef[]; outputs: readonly PortType[] };
 
 export const nodeTypes = {
@@ -72,6 +74,9 @@ export const nodeTypes = {
   },
   text: { inputs: [], outputs: ['text'] },
   upload: { inputs: [], outputs: ['image', 'video', 'audio'] },
+  // A library entry (library.ts): a character's pictures (face, front, back) and its voice, a place's plate.
+  character: { inputs: [], outputs: ['image', 'audio'] },
+  place: { inputs: [], outputs: ['image'] },
 } as const satisfies Record<string, NodeTypeDef>;
 
 export type NodeType = keyof typeof nodeTypes;

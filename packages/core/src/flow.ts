@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { assetSchema, mediaAssetSchema } from './assets';
+import { idSchema, isoSchema } from './ids';
+import { entrySnapshotSchema } from './library';
 import { looksSchema } from './looks';
 import { inputPort, nodeTypeIds } from './nodes';
 import { studioRequestSchema } from './studio';
 
-// Flow, node, edge and job ids end up in file names and Studio URLs: keep them to a safe alphabet.
-export const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'an id is 1 to 64 letters, digits, _ or -');
-const isoSchema = z.iso.datetime();
+export { idSchema };
 const pointSchema = z.object({ x: z.number(), y: z.number() });
 
 export const generationSchema = z.object({
@@ -63,6 +63,8 @@ export const flowNodeSchema = z.object({
   asset: mediaAssetSchema.optional(),
   // A Video node's looks (looks.ts), in the order they were added.
   looks: looksSchema.optional(),
+  // A Character or Place node's copy of its library entry, so the flow runs as it was if the entry changes or goes.
+  entry: entrySnapshotSchema.optional(),
 });
 export type FlowNode = z.infer<typeof flowNodeSchema>;
 
@@ -126,6 +128,13 @@ export const flowSchema = z
   })
   .superRefine((flow, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
+    for (const node of flow.nodes) {
+      const { entry } = node;
+      if (entry === undefined) continue;
+      if (entry.kind !== node.type) fail(`node ${node.id} is a ${node.type} node holding a ${entry.kind}`);
+      else if (entry.kind === 'place' && (entry.voice !== undefined || entry.pictures.length > 1)) fail(`node ${node.id} holds a place with a voice or several pictures`);
+      else if (entry.pictures.length > 3) fail(`node ${node.id} holds more than three pictures`);
+    }
     const types = new Map(flow.nodes.map((node) => [node.id, node.type]));
     if (types.size !== flow.nodes.length) fail('node ids repeat');
     if (new Set(flow.edges.map((edge) => edge.id)).size !== flow.edges.length) fail('edge ids repeat');
