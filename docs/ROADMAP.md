@@ -145,11 +145,25 @@ Not checked: a face prompt that now asks for a close-up first; H3 edits for the 
 Research notes:
 - Sana Open-H3-Regenerate-2K is a re-render of an H3 draft at 2K (latent upscaler, then 3 steps from about 0.91 noise), not a faithful upscaler. The official build needs about 150 GB on one GPU; only unverified community ComfyUI conversions exist. Not planned.
 
+## Audio mix and LTX-2.5 (done 2026-11-11)
+
+| Item | State |
+|---|---|
+| Several audio tracks on the Composition timeline, mixed by our server with ffmpeg (songs at Studio's level, ducked under other sounds) | done, reviewed |
+| Media files of our own (`@media/…`), served with Range, uploaded to Studio when needed, swept when nothing names them | done, reviewed |
+| LTX-2.5 (community fp8 weights) as a Video engine on its own ComfyUI (`spark-flow-ltx.service`, 127.0.0.1:8188), started and stopped from the UI | done; not yet independently reviewed |
+
+Checked against the real Spark: LTX-2.5 started from the UI in 6 s, a 5 s clip at 1280x704 with sound in 132 s, stopped in 8 s; memory back to 118 GB available. The audio mix ran on the Mac's ffmpeg (voice audible where placed, song ducked about 7 dB under it) and its graph ran on the Spark's ffmpeg 6.1.1 with test tones.
+
+Known limits:
+- LTX: text to video only; no step-by-step progress; ComfyUI keeps its own copy of each clip in /srv/ai/spark-flow/ltx/output, not cleaned.
+- Audio mix: dense full-scale noise can still exceed 0 dBFS after AAC; real speech and music peak around -4 dBFS.
+- Existing Composition exports show as out of date because default levels are now recorded differently.
+
 ## Next
 
-1. Several audio tracks mixed by our own server (ffmpeg on the Spark).
+1. Independent review of the LTX engine; LTX image to video.
 2. Model install and delete (blocked on the Studio access decision).
-3. LTX-2.5 as a second video engine (its own ComfyUI in /opt/ai/comfyui-ltx25; memory has to be swapped like the LLM).
 
 ## Decisions needing the user
 
