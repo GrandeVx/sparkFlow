@@ -136,7 +136,7 @@ describe('runner: a run', () => {
     expect(await runnerOf().run(flowId, 'v')).toMatchObject({ status: 202 });
     expect(studio.sent[0]).toEqual({
       kind: 'video',
-      params: { prompt: 'slow push in', preset: 'small', quality: 'fh8', seconds: 5, seed: 17, preview: true, image: 'scouts/p.png' },
+      params: { prompt: 'slow push in', preset: 'custom', width: 1376, height: 768, quality: 'fh8', seconds: 5, seed: 17, preview: true, image: 'scouts/p.png' },
     });
   });
 

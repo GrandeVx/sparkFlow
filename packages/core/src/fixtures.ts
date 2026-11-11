@@ -23,6 +23,7 @@ export const caps: Capabilities = capabilitiesSchema.parse({
     reference_video_limit: 3,
     reference_audio_limit: 3,
     reference_total: 12,
+    custom: { sides: [256, 2048], pixels: 2088960, steps: [1, 50] },
   },
   edit: {
     ready: true,
@@ -69,7 +70,25 @@ export const caps: Capabilities = capabilitiesSchema.parse({
       recavsr_why: '',
     },
   },
+  // Trimmed from the live `/api/loras` on the Spark (2026-11-11).
+  loras: [
+    lora('vh5tape-vhs', 'VH5 Tape (VHS)', { trigger: 'vh5tape', strength: 1.0, range: [0.7, 1.0], styles: { 'Light wear': 'lightly worn VHS tape with slight analog noise.' } }),
+    lora('orbit-360', '360° Orbit', { needs: 'first-last', range: [0.5, 1.2], same_first_last: true }),
+    lora('transformation', 'Transformation', { needs: 'first-last', trigger: 'Tr@nsf0rmation_style', range: [1.0, 1.2] }),
+    lora('anime-slider', 'Anime Slider', { strength: 3.0, range: [-5.0, 5.0] }),
+    lora('realism-people', 'Realism People', { trigger: 'r34l1sm', range: [0.6, 1.2] }),
+    lora('combat-base-v2', 'Combat Base V2', { range: [0.5, 1.0] }),
+    lora('turnaround', 'Turnaround', { status: 'action', needs: 'action' }),
+    lora('character-swap', 'Character Swap', { needs: 'source-video' }),
+    lora('keyframe-animation', 'Keyframe Animation', { status: 'gated', needs: 'reference' }),
+    lora('qwen-multiple-angles', 'Multiple Angles (image)', { target: 'image', needs: 'image', base: 'Qwen-Image-2.1' }),
+    lora('wushu-action', 'Wushu Action', { installed: false, usable: false }),
+  ],
 });
+
+function lora(id: string, name: string, extra: Record<string, unknown>) {
+  return { id, name, category: ['camera'], base: 'MiniMax H3', status: 'ready', installed: true, usable: true, needs: 'text', strength: 1.0, styles: {}, trigger: '', ...extra };
+}
 
 export function okGeneration(id: string, assets: Generation['assets']): Generation {
   return { id, createdAt: '2026-11-10T10:00:00.000Z', status: 'ok', request: { kind: 'scout', params: {} }, assets, };

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { assetSchema, mediaAssetSchema } from './assets';
+import { lookSchema } from './looks';
 import { inputPort, nodeTypeIds } from './nodes';
 import { studioRequestSchema } from './studio';
 
@@ -60,6 +61,8 @@ export const flowNodeSchema = z.object({
   submitting: submittingSchema.optional(),
   // An Upload node's file.
   asset: mediaAssetSchema.optional(),
+  // A Video node's looks (looks.ts), in the order they were added.
+  looks: z.array(lookSchema).optional(),
 });
 export type FlowNode = z.infer<typeof flowNodeSchema>;
 

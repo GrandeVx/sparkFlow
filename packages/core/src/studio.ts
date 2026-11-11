@@ -44,6 +44,12 @@ export const studioRenderStateSchema = studioStateSchema.extend({
   reference_video_limit: limitSchema,
   reference_audio_limit: limitSchema,
   reference_total: limitSchema,
+  // A clip's own size and passes (app/server.py custom()): `sides` [lowest, highest] of each side (multiples of 32),
+  // `pixels` the most in all, `steps` [fewest, most] passes. Absent on a Studio without them: no size is offered.
+  custom: z
+    .looseObject({ sides: z.tuple([z.number().int(), z.number().int()]), pixels: z.number().int().positive(), steps: z.tuple([z.number().int(), z.number().int()]) })
+    .optional()
+    .catch(undefined),
 });
 
 // `GET /api/edit/state` (app/picture_edit.py): the models an edit can use and how many pictures it takes in all.
@@ -115,13 +121,49 @@ export const studioActionsSchema = z.looseObject({
 });
 export type StudioActions = z.infer<typeof studioActionsSchema>;
 
-// `voice`, `music` and `actions` are read only where they are used; absent, those nodes do not run.
+const text = z.string().nullish().catch(null);
+// One recipe of `GET /api/loras` (app/loras.py public()). `target` "image" is for the picture model; absent, a clip.
+// `needs`: what the clip needs ("text", "first-last", "image", "reference", "source-video", "action"). `range`: the
+// strengths its author advises; `styles`: a label for each phrase the server adds to the prompt with the trigger.
+// `same_first_last`: Studio's page gives the first frame again as the last.
+export const studioLoraSchema = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  category: z.array(z.string()).catch([]),
+  base: text,
+  target: text,
+  status: z.string().catch(''),
+  installed: z.boolean().catch(false),
+  usable: z.boolean().catch(false),
+  trigger: text,
+  styles: z.record(z.string(), z.string()).catch({}),
+  strength: z.number().catch(1),
+  range: z.tuple([z.number(), z.number()]).nullish().catch(null),
+  needs: z.string().catch(''),
+  prompt: text,
+  author: text,
+  licence: text,
+  notes: text,
+  same_first_last: z.boolean().catch(false),
+});
+export type StudioLora = z.infer<typeof studioLoraSchema>;
+// One odd recipe must not hide the others.
+export const studioLorasSchema = z
+  .array(z.unknown())
+  .transform((items) => items.flatMap((item) => studioLoraSchema.safeParse(item).data ?? []));
+// `GET /api/loras/groups`: the hub's groups, which recipes name in `category`.
+export const studioLoraGroupsSchema = z
+  .array(z.unknown())
+  .transform((items) => items.flatMap((item) => z.looseObject({ id: z.string(), name: z.string() }).safeParse(item).data ?? []));
+
+// `voice`, `music`, `actions` and `loras` are read only where they are used; absent, those nodes (or looks) do not run.
 export const capabilitiesSchema = z.object({
   state: studioRenderStateSchema,
   edit: studioEditStateSchema,
   voice: studioVoiceStateSchema.optional(),
   music: studioMusicStateSchema.optional(),
   actions: studioActionsSchema.optional(),
+  loras: studioLorasSchema.optional(),
 });
 export type Capabilities = z.infer<typeof capabilitiesSchema>;
 

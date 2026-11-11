@@ -87,13 +87,24 @@ describe('image adapter', () => {
 });
 
 describe('video adapter', () => {
-  const base = { prompt: 'a fox', preset: 'small', quality: 'fh8', seconds: 5, seed: 7, preview: true };
+  // A new node: 16:9 at 1.0 MP.
+  const base = { prompt: 'a fox', preset: 'custom', width: 1376, height: 768, quality: 'fh8', seconds: 5, seed: 7, preview: true };
+  const paramsOf = (built: ReturnType<typeof buildRequest>) => (built.ok ? built.request.params : {});
 
   it('makes text to video with defaults, and takes chosen options', () => {
     expect(buildRequest(video(), {}, caps)).toEqual({ ok: true, request: { kind: 'video', params: base } });
-    const chosen = video({ params: { seed: 1, preset: 'p720', quality: 'h3', seconds: 10 } });
-    const built = buildRequest(chosen, {}, caps);
-    expect(built.ok && built.request.params).toMatchObject({ preset: 'p720', quality: 'h3', seconds: 10, seed: 1 });
+    const chosen = video({ params: { seed: 1, aspect: '9:16', megapixels: 0.4, quality: 'h3', seconds: 10, steps: 6 } });
+    expect(paramsOf(buildRequest(chosen, {}, caps))).toMatchObject({ preset: 'custom', width: 480, height: 864, quality: 'h3', seconds: 10, seed: 1, steps: 6 });
+    expect(errorsOf(buildRequest(video({ params: { seed: 1, steps: 60 } }), {}, caps))).toEqual(['steps is a whole number from 1 to 50']);
+  });
+
+  it('runs a node that stores a named preset at that preset\'s size', () => {
+    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'small' } }), {}, caps))).toMatchObject({ preset: 'custom', width: 864, height: 480 });
+    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'native' } }), {}, caps))).toMatchObject({ width: 1344, height: 768 });
+    // 1280 × 720 is no 16:9 size of the ladder: the nearest is 1280 × 736.
+    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'p720' } }), {}, caps))).toMatchObject({ width: 1280, height: 736 });
+    // A size chosen since wins.
+    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'small', megapixels: 2 } }), {}, caps))).toMatchObject({ width: 1920, height: 1088 });
   });
 
   it('sends a first and a last frame', () => {

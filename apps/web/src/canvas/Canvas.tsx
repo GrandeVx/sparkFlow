@@ -20,6 +20,7 @@ import { ChainBar } from './ChainBar';
 import { ConfirmDelete } from './ConfirmDelete';
 import { handleType, nodeCatalog, type MenuChoice } from './catalog';
 import { checkConnection, type Candidate } from './connect';
+import { EdgeMenu, openEdgeMenuAt } from './EdgeMenu';
 import { ConnectionLine, edgeComponents } from './edges';
 import { NodeMenu } from './NodeMenu';
 import { openNodeMenu } from './nodeActions';
@@ -120,6 +121,9 @@ export function Canvas() {
         onEdgesChange={useCanvas.getState().onEdgesChange}
         onNodeDragStart={() => canvas().checkpoint()}
         onNodeContextMenu={openMenuAt}
+        onEdgeContextMenu={openEdgeMenuAt}
+        // A selected edge is drawn above the nodes, so all of it shows and can be clicked.
+        elevateEdgesOnSelect
         onConnect={(connection: Connection) => connect(connection)}
         onConnectEnd={onConnectEnd}
         isValidConnection={(connection) => checkConnection(connection, caps).ok}
@@ -147,6 +151,7 @@ export function Canvas() {
       <Toolbar onAdd={addAtCentre} />
       {dropped && <AddNodeMenu drop={dropped} onPick={pick} onClose={() => setDropped(null)} />}
       <NodeMenu />
+      <EdgeMenu />
       <ConfirmDelete />
     </div>
   );

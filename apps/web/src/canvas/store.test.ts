@@ -53,6 +53,27 @@ describe('canvas store', () => {
     expect(canvas().edges).toEqual([]);
   });
 
+  it('removes one connection as an undo step, by its control or as the selected edge', () => {
+    const [only] = canvas().edges;
+    canvas().removeEdges([only?.id ?? '']);
+    expect(canvas().edges).toEqual([]);
+    canvas().undo();
+    expect(canvas().edges.map((one) => one.id)).toEqual([only?.id]);
+    canvas().redo();
+    expect(canvas().edges).toEqual([]);
+    canvas().undo();
+    // An edge that is not there leaves no undo step.
+    const steps = canvas().past.length;
+    canvas().removeEdges(['gone']);
+    expect(canvas().past).toHaveLength(steps);
+    canvas().onEdgesChange([{ type: 'select', id: only?.id ?? '', selected: true }]);
+    canvas().removeSelection();
+    expect(canvas().edges).toEqual([]);
+    expect(canvas().nodes).toHaveLength(2);
+    canvas().undo();
+    expect(canvas().edges).toHaveLength(1);
+  });
+
   it('keeps unchanged nodes as the same objects when the server copy is read again', () => {
     const before = canvas().nodes;
     canvas().synced(flowSchema.parse(stored), nextRequest());

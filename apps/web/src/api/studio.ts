@@ -5,6 +5,7 @@ import {
   studioDiscoverSchema,
   studioJobSchema,
   studioJobViewSchema,
+  studioLoraGroupsSchema,
   studioMemorySchema,
   studioProbeSchema,
   studioSoundStateSchema,
@@ -24,7 +25,7 @@ async function get(url: string): Promise<unknown> {
   return res.json();
 }
 
-// Voice, music and actions are optional: without them only those nodes cannot run.
+// Voice, music, actions and LoRAs are optional: without them only those nodes (or looks) cannot run.
 const optional = (url: string) =>
   get(url).catch((error: unknown) => {
     console.error(`[studio] reading ${url} failed:`, error);
@@ -32,14 +33,15 @@ const optional = (url: string) =>
   });
 
 async function fetchCapabilities(): Promise<Capabilities> {
-  const [state, edit, voice, music, actions] = await Promise.all([
+  const [state, edit, voice, music, actions, loras] = await Promise.all([
     get('/api/state'),
     get('/api/edit/state'),
     optional('/api/voice/state'),
     optional('/api/music/state'),
     optional('/api/actions'),
+    optional('/api/loras'),
   ]);
-  return capabilitiesSchema.parse({ state, edit, voice, music, actions });
+  return capabilitiesSchema.parse({ state, edit, voice, music, actions, loras });
 }
 
 export const capabilitiesQuery = { queryKey: ['studio', 'capabilities'], queryFn: fetchCapabilities, staleTime: 60_000 };
@@ -133,6 +135,10 @@ export const useStorage = () =>
       z.looseObject({ free_gb: z.number().nullish(), total_gb: z.number().nullish(), used_pct: z.number().nullish() }).parse(await get('/api/storage')),
     refetchInterval: 60_000,
   });
+
+// The LoRA hub's groups, which the looks picker shows; undefined until Studio answers.
+export const useLoraGroups = () =>
+  useQuery({ queryKey: ['studio', 'lora-groups'], queryFn: async () => studioLoraGroupsSchema.parse(await get('/api/loras/groups')), staleTime: 5 * 60_000 }).data;
 
 // Sound effects and foley: ready or why not, and their licences.
 export const useSoundState = () =>

@@ -47,7 +47,7 @@ describe('modelCatalogue', () => {
 
   it('marks an installed picture model an edit cannot use, and a model whose files are only partly there', () => {
     const entries = modelCatalogue('image', withMoss, discover, true)?.entries ?? [];
-    expect(entries.find((one) => one.id === 'moss-image')).toMatchObject({ available: false, installed: true, why: 'Not for edits' });
+    expect(entries.find((one) => one.id === 'moss-image')).toMatchObject({ available: false, installed: true, why: 'Cannot edit pictures' });
     // moss-image's files are there but Studio does not offer it: not usable, so not installed.
     const partly = modelCatalogue('image', caps, discover)?.entries ?? [];
     expect(partly.find((one) => one.id === 'moss-image')).toMatchObject({ installed: false, why: 'Not installed' });

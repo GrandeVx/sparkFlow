@@ -1,5 +1,6 @@
 import { nodeType, type NodeType } from './nodes';
 import type { Capabilities } from './studio';
+import { defaultMegapixels, presetSize, videoAspects, videoSizes } from './videoSize';
 
 export type Choice = { value: string | number; label: string; note?: string };
 // `default` is the first option; null when Studio offers none (e.g. no picture model installed).
@@ -149,18 +150,22 @@ function params(type: NodeType, caps: Capabilities, editing: boolean, chosen: Pa
     }
     case 'upscale':
       return upscaleParams(caps, chosen);
-    case 'video':
+    case 'video': {
+      // A node from before sizes were chosen by shape keeps its preset's size until another is chosen.
+      const preset = state.presets[String(chosen['preset'])];
+      const legacy = preset ? presetSize(preset.size) : { aspect: '16:9', megapixels: defaultMegapixels };
+      const aspects = videoAspects.map((value) => ({ value, label: value }));
+      const aspect = paramValue(chosen, 'aspect', { options: aspects, default: legacy.aspect });
+      const sizes = videoSizes(String(aspect), state.custom);
+      // The largest size up to the node's own megapixels (or 1.0 MP) that Studio takes, else the smallest.
+      const fitting = sizes.filter((size) => Number(size.value) <= legacy.megapixels).at(-1) ?? sizes[0];
       return {
         quality: spec(Object.entries(state.qualities).map(quality)),
-        preset: spec(
-          Object.entries(state.presets).map(([value, preset]) => ({
-            value,
-            label: `${preset.size[0]}×${preset.size[1]}`,
-            note: preset.label,
-          })),
-        ),
+        aspect: { options: aspects, default: legacy.aspect },
+        megapixels: { options: sizes, default: fitting?.value ?? null },
         seconds: spec(Object.keys(state.durations).map((seconds) => ({ value: Number(seconds), label: `${seconds}s` }))),
       };
+    }
     case 'music': {
       const music = caps.music;
       const engines = Object.entries(music?.engines ?? {})
@@ -198,8 +203,24 @@ function sampling(state: { defaults: Record<string, number>; ranges: Record<stri
   );
 }
 
+// The passes a clip runs with no `steps` set: its engine's ("FastH3: 8 passes"), or with references MiniMax H3
+// Ref2VA's 20, which takes no engine setting (app/server.py build(), and the job's `passes`); null when unknown.
+export const referenceSteps = 20;
+export function engineSteps(caps: Capabilities, chosen: Params, referenced: boolean): number | null {
+  if (referenced) return referenceSteps;
+  const engine = paramValue(chosen, 'quality', params('video', caps, false, chosen)['quality']);
+  const passes = /(\d+) passes/.exec(caps.state.qualities[String(engine)] ?? '')?.[1];
+  return passes === undefined ? null : Number(passes);
+}
+
 function ranges(type: NodeType, caps: Capabilities, chosen: Params): Record<string, RangeSpec> {
   if (type === 'tts') return sampling(caps.voice);
+  const custom = caps.state.custom;
+  if (type === 'video') {
+    if (custom === undefined) return {};
+    const [min, max] = custom.steps;
+    return { steps: { min, max, default: engineSteps(caps, chosen, false), integer: true } };
+  }
   // Hard-coded: Studio serves no range for H3's re-draw (app/actions.py build(): 0 to 0.4, 0.1 tested).
   if (type === 'upscale') {
     const h3 = paramValue(chosen, 'backend', upscaleParams(caps, chosen)['backend']) === 'h3';
@@ -220,6 +241,16 @@ function chars(type: NodeType, caps: Capabilities, chosen: Params): Record<strin
   if (type === 'tts') return caps.voice === undefined ? {} : { text: caps.voice.text_limit };
   const engine = type === 'music' ? musicEngine(caps, chosen) : undefined;
   return engine === undefined ? {} : { caption: engine.caption_limit, lyrics: engine.lyrics_limit };
+}
+
+// Why an Image node with pictures connected runs another model than the one chosen: Studio's edit takes only some
+// ("MiniMax H3 Image cannot edit pictures; this run uses Qwen 2.1 Turbo"). Null when it runs the one chosen.
+export function editModelNotice(caps: Capabilities, chosen: Params): string | null {
+  const own = caps.state.image_models.find((model) => model.id === chosen['image_model']);
+  const spec = params('image', caps, true, chosen)['image_model'];
+  const used = spec?.options.find((option) => option.value === paramValue(chosen, 'image_model', spec));
+  if (own === undefined || used === undefined || used.value === own.id) return null;
+  return `${own.label} cannot edit pictures; this run uses ${used.label}`;
 }
 
 // The params a node of `type` offers, and its multi-input limits, from Studio's capabilities.

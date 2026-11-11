@@ -5,10 +5,17 @@ import { handleType } from './catalog';
 
 const stroke = (type: PortType | null) => `var(--color-port-${type ?? 'text'})`;
 
-// A smooth curve in its port type's colour.
-export function TypedEdge({ id, data, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, interactionWidth }: EdgeProps<CanvasEdge>) {
+// A smooth curve in its port type's colour; selected, light over a glow of that colour. Its width is in index.css,
+// so hovering thickens it.
+export function TypedEdge({ id, data, selected, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, interactionWidth }: EdgeProps<CanvasEdge>) {
   const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
-  return <BaseEdge id={id} path={path} interactionWidth={interactionWidth ?? 16} style={{ stroke: stroke(data?.type ?? null), strokeWidth: 1.5 }} />;
+  const colour = stroke(data?.type ?? null);
+  return (
+    <>
+      {selected && <path d={path} fill="none" strokeWidth={9} strokeLinecap="round" opacity={0.4} pointerEvents="none" style={{ stroke: colour }} />}
+      <BaseEdge id={id} path={path} interactionWidth={interactionWidth ?? 16} style={{ stroke: selected ? 'var(--color-selected)' : colour }} />
+    </>
+  );
 }
 
 export const edgeComponents = { typed: TypedEdge };

@@ -17,7 +17,7 @@ export const icon =
 const paramLabels: Record<string, string> = {
   image_model: 'Model',
   quality: 'Engine',
-  preset: 'Resolution',
+  aspect: 'Aspect',
   seconds: 'Duration',
   size: 'Size',
   engine: 'Engine',

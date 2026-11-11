@@ -25,5 +25,8 @@ export const studioRoutes = [
   { method: 'GET', path: '/api/sound/state' },
   // The Library's actions, each ready or why not: the Upscale node reads its methods and sizes there.
   { method: 'GET', path: '/api/actions' },
+  // The LoRA hub's recipes and their groups: the Video node's looks.
+  { method: 'GET', path: '/api/loras' },
+  { method: 'GET', path: '/api/loras/groups' },
   { method: 'GET', path: '/files/*' },
 ] as const satisfies readonly { method: 'GET' | 'POST'; path: string }[];

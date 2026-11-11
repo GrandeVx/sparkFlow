@@ -51,6 +51,8 @@ type CanvasState = {
   removeNodes(ids: readonly string[], forget: boolean): void;
   // Removes the selected nodes and edges, as one undo step.
   removeSelection(): void;
+  // Removes the edges `ids`, as one undo step.
+  removeEdges(ids: readonly string[]): void;
   duplicateSelection(): void;
   // Copies of the nodes `ids`, selected, beside them.
   duplicateNodes(ids: readonly string[]): void;
@@ -249,6 +251,11 @@ export const useCanvas = create<CanvasState>()((set, get) => {
       const keepEdge = (edge: CanvasEdge) => !edge.selected && !gone.has(edge.source) && !gone.has(edge.target);
       if (gone.size === 0 && edges.every(keepEdge)) return;
       edit((state) => ({ nodes: state.nodes.filter((node) => !gone.has(node.id)), edges: state.edges.filter(keepEdge) }));
+    },
+
+    removeEdges(ids) {
+      if (!get().edges.some((edge) => ids.includes(edge.id))) return;
+      edit((state) => ({ edges: state.edges.filter((edge) => !ids.includes(edge.id)) }));
     },
 
     duplicateSelection: () => get().duplicateNodes(get().nodes.flatMap((node) => (node.selected ? [node.id] : []))),

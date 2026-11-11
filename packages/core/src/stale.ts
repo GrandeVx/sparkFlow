@@ -18,7 +18,7 @@ function hash(text: string): string {
 }
 
 // What a run of `nodeId` would be made from now, as its adapter sees it: its type, its prompt with mentions written
-// out (so renaming a mentioned node counts), its params, and what each port gets, in order. A changed upstream output
+// out (so renaming a mentioned node counts), its params and looks, and what each port gets, in order. A changed upstream output
 // (another take selected, new text) changes it; the same output connected again by a new edge does not.
 export function inputsHash(flow: Flow, nodeId: string): string {
   const { node, inputs } = runInputs(flow, nodeId);
@@ -28,7 +28,9 @@ export function inputsHash(flow: Flow, nodeId: string): string {
   if (node.type === 'composition') return hash(JSON.stringify([node.type, compositionKey(node, resolveInputs(flow, nodeId).edges)]));
   const params = Object.entries(node.params).toSorted(([a], [b]) => a.localeCompare(b));
   const ports = Object.entries(inputs).toSorted(([a], [b]) => a.localeCompare(b));
-  return hash(JSON.stringify([node.type, node.prompt, params, ports]));
+  // Looks only when there are some, so the outputs of nodes without them stay up to date.
+  const looks = node.looks === undefined || node.looks.length === 0 ? [] : [node.looks];
+  return hash(JSON.stringify([node.type, node.prompt, params, ports, ...looks]));
 }
 
 // Whether the node's output was made from something other than what it would be made from now. False for a node

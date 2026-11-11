@@ -56,6 +56,8 @@ function fromChoice(choice: Choice, family: string | undefined, need: StudioNeed
   };
 }
 
+const cannotEdit = 'Cannot edit pictures';
+
 // Every model a node of `type` could use, installed or not: what Studio offers now (from `/api/state` and
 // `/api/edit/state`, selectable) first, then the models `/api/discover` knows for that type that are missing.
 // `editing`: an Image node with pictures connected. Null for node types without a model.
@@ -73,24 +75,29 @@ export function modelCatalogue(
     (need): need is StudioNeed & { model: string } => typeof need.model === 'string' && need.engine.startsWith(prefix),
   );
   const needOf = (id: string) => needs.find((need) => need.model === id);
-  const pictureModels = new Set(caps.state.image_models.map((model) => model.id));
 
   const available = offered.map((choice) => {
     const need = needOf(String(choice.value));
     const family = type === 'video' ? qualityFamily(choice.label) : need && familyOf(need.engine);
     return fromChoice(choice, family, need);
   });
-  const offeredIds = new Set(available.map((entry) => entry.id));
+  // An edit offers only some of the picture models Studio has: the others are there, and say why they cannot be used.
+  const unfit = type === 'image' && editing
+    ? caps.state.image_models
+        .filter((model) => !available.some((entry) => entry.id === model.id))
+        .map((model) => {
+          const need = needOf(model.id);
+          const choice = { value: model.id, label: model.label, note: model.note };
+          return { ...fromChoice(choice, need && familyOf(need.engine), need), available: false, why: cannotEdit };
+        })
+    : [];
+  const offeredIds = new Set([...available, ...unfit].map((entry) => entry.id));
   const others = needs
     .filter((need) => !offeredIds.has(need.model))
-    .map((need) => {
-      // A picture model Studio has that an edit cannot use is installed, not missing.
-      const installed = need.state === 'expected' && (type !== 'image' || pictureModels.has(need.model));
-      if (type === 'video' && installed) return null;
-      return fromNeed(need, need.model, installed, installed ? 'Not for edits' : 'Not installed');
-    })
-    .filter((entry) => entry !== null);
-  const entries = [...available, ...others];
+    // A video model Studio has is one of the engines offered; a picture model it has is offered or unfit above.
+    .filter((need) => !(type === 'video' && need.state === 'expected'))
+    .map((need) => fromNeed(need, need.model, false, 'Not installed'));
+  const entries = [...available, ...unfit, ...others];
   return { param, entries, tags: [...new Set(entries.flatMap((entry) => entry.tags))] };
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { caps } from './fixtures';
-import { h3ImageModel, nodeOptions, paramValue, pictureSizeFits, pictureSizes, upscaleMethods } from './options';
+import { modelCatalogue } from './catalogue';
+import { editModelNotice, engineSteps, h3ImageModel, nodeOptions, paramValue, pictureSizeFits, pictureSizes, upscaleMethods } from './options';
 import { capabilitiesSchema } from './studio';
 
 const h3 = { id: h3ImageModel, label: 'MiniMax H3 Image', note: '6 steps, native high resolution image generation' };
@@ -88,5 +89,34 @@ describe('upscale options', () => {
     ]);
     expect(nodeOptions('upscale', hidden).params['backend']?.options).toEqual([]);
     expect(upscaleMethods({ ...caps, actions: undefined }).every((one) => one.why === "Could not read Studio's upscale methods")).toBe(true);
+  });
+});
+
+describe('edit model notice', () => {
+  it('says when an edit runs another model than the one chosen, and keeps the choice', () => {
+    expect(editModelNotice(withH3, { image_model: h3ImageModel })).toBe('MiniMax H3 Image cannot edit pictures; this run uses Qwen 2.1 Turbo');
+    expect(editModelNotice(withH3, { image_model: 'qwen' })).toBeNull();
+    expect(editModelNotice(withH3, {})).toBeNull();
+    // Without pictures the chosen model runs again.
+    expect(paramValue({ image_model: h3ImageModel }, 'image_model', nodeOptions('image', withH3, false).params['image_model'])).toBe(h3ImageModel);
+  });
+
+  it('shows an installed model an edit cannot use in the picker, with the reason', () => {
+    const entries = modelCatalogue('image', withH3, undefined, true)?.entries ?? [];
+    expect(entries.map(({ id, available, why }) => ({ id, available, why }))).toEqual([
+      { id: 'qwen', available: true, why: undefined },
+      { id: h3ImageModel, available: false, why: 'Cannot edit pictures' },
+    ]);
+    expect(modelCatalogue('image', withH3, undefined, false)?.entries.every((entry) => entry.available)).toBe(true);
+  });
+});
+
+describe('video steps', () => {
+  it("defaults to the engine's passes, and Ref2VA's 20 with references", () => {
+    expect(engineSteps(caps, {}, false)).toBe(8);
+    expect(engineSteps(caps, { quality: 'fh4' }, false)).toBe(4);
+    expect(engineSteps(caps, { quality: 'h3' }, false)).toBe(20);
+    expect(engineSteps(caps, { quality: 'fh4' }, true)).toBe(20);
+    expect(nodeOptions('video', caps, false, { quality: 'fh4' }).ranges['steps']).toEqual({ min: 1, max: 50, default: 4, integer: true });
   });
 });

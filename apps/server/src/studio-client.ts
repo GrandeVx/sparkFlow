@@ -3,6 +3,7 @@ import {
   studioActionsSchema,
   studioEditStateSchema,
   studioJobSchema,
+  studioLorasSchema,
   studioMusicStateSchema,
   studioProbeSchema,
   studioRenderStateSchema,
@@ -86,20 +87,21 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
 
   return {
     async capabilities() {
-      // Voice, music and actions are optional: their failure stops only those nodes.
+      // Voice, music, actions and LoRAs are optional: their failure stops only those nodes (or looks).
       const optional = <T>(path: string, schema: z.ZodType<T>) =>
         read(path, schema).catch((error: unknown) => {
           console.error(`[studio] reading ${path} failed:`, error);
           return undefined;
         });
-      const [state, edit, voice, music, actions] = await Promise.all([
+      const [state, edit, voice, music, actions, loras] = await Promise.all([
         read('/api/state', studioRenderStateSchema),
         read('/api/edit/state', studioEditStateSchema),
         optional('/api/voice/state', studioVoiceStateSchema),
         optional('/api/music/state', studioMusicStateSchema),
         optional('/api/actions', studioActionsSchema),
+        optional('/api/loras', studioLorasSchema),
       ]);
-      return capabilitiesSchema.parse({ state, edit, voice, music, actions });
+      return capabilitiesSchema.parse({ state, edit, voice, music, actions, loras });
     },
     async submit({ target, kind, params }, title) {
       if (target === 'llm') throw new Error('an LLM request does not go to Studio');

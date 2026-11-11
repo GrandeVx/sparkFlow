@@ -1,4 +1,17 @@
-import { modelCatalogue, modelParam, nodeOptions, outputType, paramValue, promptPort, type FlowNode, type MediaAsset } from '@spark-flow/core';
+import {
+  editModelNotice,
+  engineSteps,
+  lookProblems,
+  lookRecipes,
+  modelCatalogue,
+  modelParam,
+  nodeOptions,
+  outputType,
+  paramValue,
+  promptPort,
+  type FlowNode,
+  type MediaAsset,
+} from '@spark-flow/core';
 import type { NodeProps } from '@xyflow/react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { useCapabilities, useDiscover } from '../api/studio';
@@ -19,8 +32,10 @@ import { icon, ParamsBar } from './ParamsBar';
 import { MediaInputs, OutputPort, TextInputs } from './PortHandle';
 import { RunButton } from './RunButton';
 import { RunError } from './RunError';
+import { LookChips } from './LookChips';
+import { LooksPicker } from './LooksPicker';
 import { RunProgress } from './RunProgress';
-import { SamplingControl } from './RangeParams';
+import { LengthControl, SamplingControl } from './RangeParams';
 import { useNodeRun } from './useNodeRun';
 
 // Image, Video and Upscale: media on top, prompt (none for Upscale) and Run below, params under the card when selected.
@@ -29,8 +44,13 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const discover = useDiscover();
   // An Image node with pictures connected runs as an edit, which offers other params.
   const editing = useCanvas((state) => type === 'image' && state.edges.some((e) => e.target === id && e.targetHandle === 'images'));
-  // A Video node with reference videos can also take their sound.
-  const refVideos = useCanvas((state) => type === 'video' && state.edges.some((e) => e.target === id && e.targetHandle === 'refVideos'));
+  // What a Video node has connected, by port: reference videos can also give their sound, looks have rules.
+  const ports = useCanvas((state) =>
+    type === 'video' ? state.edges.flatMap((e) => (e.target === id && e.targetHandle ? [e.targetHandle] : [])).toSorted().join(' ') : '',
+  ).split(' ');
+  const count = (...names: string[]) => ports.filter((port) => names.includes(port)).length;
+  const refVideos = count('refVideos') > 0;
+  const references = count('refs', 'refVideos', 'refAudios');
   const viewing = useRuns((state) => state.viewing[id]);
   const run = useNodeRun(id, data);
   const updateNode = useCanvas((state) => state.updateNode);
@@ -58,9 +78,24 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
     <MediaEmpty icon={Icon} text={type === 'upscale' ? 'The upscaled video will appear here' : `Your ${noun} will appear here`} />
   );
 
+  const looks = data.looks ?? [];
+  const recipes = caps && type === 'video' ? lookRecipes(caps) : [];
+  const { steps, ...ranges } = options?.ranges ?? {};
+  // Quiet lines under the prompt: why an edit runs another model, what the looks need.
+  const notices = caps
+    ? [
+        ...(editing ? [editModelNotice(caps, data.params)].filter((one) => one !== null) : []),
+        ...(type === 'video' ? lookProblems(looks, caps, { first: count('first') > 0, last: count('last') > 0, references }) : []),
+      ]
+    : [];
+
   const bar = (
     <ParamsBar id={id} params={data.params} specs={specs} catalogue={catalogue} asset={run.running ? undefined : media}>
-      {options && <SamplingControl id={id} params={data.params} ranges={options.ranges} title="More settings" />}
+      {caps && steps && (
+        <LengthControl id={id} params={data.params} spec={{ ...steps, default: engineSteps(caps, data.params, references > 0) }} name="steps" label="Steps" unit="steps" />
+      )}
+      {type === 'video' && <LooksPicker id={id} looks={looks} recipes={recipes} />}
+      {options && <SamplingControl id={id} params={data.params} ranges={ranges} title="More settings" />}
       {refVideos && (
         <Tooltip label={sound ? 'Reference videos give their sound too' : "Reference videos' sound is left out"}>
           <button
@@ -97,6 +132,12 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
         <RunButton id={id} run={run} />
         <TextInputs nodeId={id} ports={textInputs(type)} />
       </div>
+      <LookChips id={id} looks={looks} recipes={recipes} />
+      {notices.map((notice) => (
+        <p key={notice} className="-mt-1 px-4 pb-3 text-xs text-fg-subtle">
+          {notice}
+        </p>
+      ))}
       <RunError id={id} error={run.error} />
     </NodeFrame>
   );

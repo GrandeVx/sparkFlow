@@ -153,11 +153,12 @@ describe('resolveInputs', () => {
 describe('nodeOptions', () => {
   it('derives params, defaults and limits from capabilities', () => {
     const video = nodeOptions('video', caps);
-    expect(video.params['preset']?.options.map((o) => o.value)).toEqual(['small', 'native', 'p720']);
+    expect(Object.keys(video.params)).toEqual(['quality', 'aspect', 'megapixels', 'seconds']);
     expect(video.params['quality']?.default).toBe('fh8');
     expect(video.params['seconds']?.options.map((o) => o.value)).toEqual([5, 8, 10, 15]);
     expect(video.limits).toEqual({ refs: 9, refVideos: 3, refAudios: 3 });
-    expect(video.params['preset']?.options[0]).toEqual({ value: 'small', label: '864×480', note: 'Small 864x480 (native)' });
+    expect(video.params['megapixels']?.default).toBe(1);
+    expect(video.ranges).toEqual({ steps: { min: 1, max: 50, default: 8, integer: true } });
     expect(nodeOptions('image', caps).params['size']?.options.map((o) => o.value)).toEqual(['1344x768', '1664x928', '1024x1024', '768x1344']);
     expect(Object.keys(nodeOptions('image', caps, true).params)).toEqual(['image_model', 'size']);
     expect(nodeOptions('image', caps, true).params['size']?.default).toBe('source');
