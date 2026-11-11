@@ -130,12 +130,26 @@ Findings:
 - The systemd unit `qwen38-flash-supervisor.service` points at INT4 weights that are gone; the FP4 container is what the user runs.
 - Identity A/B (one portrait vs portrait + turnaround sheet vs portrait + five views vs the sheet alone): the portrait alone kept identity as well as the combinations; the sheet alone drifted most. Profiles were not really tested.
 
+## Character library and H3 edits (done 2026-11-11)
+
+| Item | State |
+|---|---|
+| Character and place library (face, outfit front, outfit back, voice; place plate), Character and Place nodes, references declared through Studio's compose | done, reviewed |
+| Studio patched: MiniMax H3 Image accepts reference pictures in edits (`<Picture n>`), backups `*.before-h3edit-20261111` | done; 2048x2048 edit from a 1024 portrait in 48 s, face and clothes held |
+| LLM node checked against the real Qwen3.8 (answer in 6 s) | done |
+
+Checked against the real Spark: a character (face with H3 Image, front with a Qwen edit, back with the Multiple Angles LoRA) and a place, then a 5 s clip with both as references: outfit and place held in every frame; the face is consistent but small at 0.4 MP.
+
+Not checked: a face prompt that now asks for a close-up first; H3 edits for the outfit pictures; the voice path end to end; uploads into a slot.
+
+Research notes:
+- Sana Open-H3-Regenerate-2K is a re-render of an H3 draft at 2K (latent upscaler, then 3 steps from about 0.91 noise), not a faithful upscaler. The official build needs about 150 GB on one GPU; only unverified community ComfyUI conversions exist. Not planned.
+
 ## Next
 
-1. Character and place library with a Character node: three reference pictures (face close-up, outfit front, outfit back), used as video references with Studio's structured prompt; optional voice.
-2. Several audio tracks mixed by our own server (needs ffmpeg on the Spark, available).
-3. Model install and delete (blocked on the Studio access decision above).
-4. LTX-2.5 as a second video engine (its own ComfyUI in /opt/ai/comfyui-ltx25; memory has to be swapped like the LLM).
+1. Several audio tracks mixed by our own server (ffmpeg on the Spark).
+2. Model install and delete (blocked on the Studio access decision).
+3. LTX-2.5 as a second video engine (its own ComfyUI in /opt/ai/comfyui-ltx25; memory has to be swapped like the LLM).
 
 ## Decisions needing the user
 
