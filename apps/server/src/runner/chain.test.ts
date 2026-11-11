@@ -1,5 +1,5 @@
 import type { Flow, FlowNode, StudioRequest } from '@spark-flow/core';
-import { edge, flow as makeFlow, node, okGeneration } from '@spark-flow/core/fixtures';
+import { characterNode, edge, flow as makeFlow, node, okGeneration } from '@spark-flow/core/fixtures';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -27,7 +27,7 @@ function fakeStudio() {
     },
     jobs: async () => [...jobs.values()].map(({ id, title, status }) => ({ id, title, status })),
     releaseMemory: async () => ({ ok: true }),
-    compose: async (body) => `composed for ${body.references}: ${String(body.fields['scene'])}`,
+    compose: async (body) => ({ ok: true, prompt: `composed for ${body.references}: ${String(body.fields['scene'])}` }),
     job: async (id) => {
       const job = jobs.get(id);
       if (job === undefined || job.status !== 'queued' || held.has(nameOf(job.title))) return job ?? null;
@@ -115,6 +115,19 @@ describe('run from here', () => {
     expect((await flowNow()).chain?.status).not.toBe('done');
     expect(JSON.stringify((await flowNow()).chain)).toContain('Qwen3.8 is loading into memory');
     expect(await runner.studioActivity()).toBeNull();
+  });
+
+  it('passes a Character node and runs what it feeds; a single run of it is refused before Studio', async () => {
+    await seed(
+      [characterNode('m', 'Mara', ['faces/m.png']), node('v', 'video', { prompt: '{{edge:m-v-refs}} waves' })],
+      [edge('m', 'v', 'refs')],
+    );
+    const runner = runnerOf();
+    expect(await runner.run(flowId, 'm')).toMatchObject({ status: 400 });
+    expect(await runner.runFrom(flowId, 'm')).toMatchObject({ status: 202, body: { nodes: ['m', 'v'] } });
+    await ended();
+    expect(await states()).toEqual(['m:passed', 'v:done']);
+    expect(studio.sent().map((job) => job.node)).toEqual(['v']);
   });
 
   it('passes a text node, then runs each node downstream in order on the fresh output of its upstream', async () => {

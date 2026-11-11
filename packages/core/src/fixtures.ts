@@ -102,11 +102,13 @@ export function node(id: string, type: FlowNode['type'], extra: Partial<FlowNode
 
 // A Character node with `pictures` (face, front, back), and a Place node with a plate, both from the library.
 export function characterNode(id: string, name: string, pictures: string[], voice?: string): FlowNode {
-  const entry = { kind: 'character' as const, id: `e-${id}`, name, description: 'A woman in a red coat.', pictures, updatedAt: '2026-11-10T10:00:00.000Z' };
+  const [face, front, back] = pictures;
+  const slots = { ...(face && { face }), ...(front && { front }), ...(back && { back }) };
+  const entry = { kind: 'character' as const, id: `e-${id}`, name, description: 'A woman in a red coat.', pictures: slots, updatedAt: '2026-11-10T10:00:00.000Z' };
   return node(id, 'character', { name, entry: voice === undefined ? entry : { ...entry, voice } });
 }
 export function placeNode(id: string, name: string, plate: string): FlowNode {
-  const entry = { kind: 'place' as const, id: `e-${id}`, name, description: 'A tiled kitchen at dawn', pictures: [plate], updatedAt: '2026-11-10T10:00:00.000Z' };
+  const entry = { kind: 'place' as const, id: `e-${id}`, name, description: 'A tiled kitchen at dawn', pictures: { plate }, updatedAt: '2026-11-10T10:00:00.000Z' };
   return node(id, 'place', { name, entry });
 }
 

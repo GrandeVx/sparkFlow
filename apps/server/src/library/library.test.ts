@@ -110,6 +110,26 @@ describe('/app-api/characters', () => {
     expect(takes).toMatchObject({ face: { running: true, job: 'job-1', pictures: [] }, back: { running: true } });
   });
 
+  it('cancels what a run started when its entry was deleted meanwhile', async () => {
+    const { library } = setup();
+    const removed: string[] = [];
+    // A workshop whose run lands while the entry is deleted.
+    const workshop = {
+      ...library.workshop,
+      generate: async (_kind: string, entry: { id: string }) => {
+        await library.characters.remove(entry.id);
+        return { status: 202 as const, body: { job: 'job-1' } };
+      },
+      remove: async (id: string) => {
+        removed.push(id);
+      },
+    };
+    const app = createApp({ studioUrl: 'http://studio.test', allowedHosts: ['localhost'], library: { ...library, workshop } });
+    const mara = await library.characters.create({ name: 'Mara', description: '', pictures: {}, history: {} });
+    expect((await app.request(`/app-api/characters/${mara.id}/takes/face`, json('POST', {}))).status).toBe(404);
+    expect(removed).toEqual([mara.id]);
+  });
+
   it('deletes an entry and cancels its pictures in the making', async () => {
     const { app, studio, library, pictures } = setup();
     const mara = await library.characters.create({ name: 'Mara', description: '', pictures: {}, history: {} });

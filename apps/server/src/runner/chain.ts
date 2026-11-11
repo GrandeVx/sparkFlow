@@ -1,4 +1,4 @@
-import { chainOrder, type Chain, type ChainStep, type Flow, type FlowNode } from '@spark-flow/core';
+import { chainOrder, givesOnly, type Chain, type ChainStep, type Flow, type FlowNode } from '@spark-flow/core';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { FlowStore } from '../flows/store';
@@ -28,8 +28,7 @@ export type Chains = {
 export const activeChain = (flow: Flow | null, nodeId: string): Chain | undefined =>
   flow?.chain?.status === 'running' && flow.chain.steps.some((step) => step.node === nodeId) ? flow.chain : undefined;
 
-// Text and Upload nodes only give what they hold.
-const runs = (node: FlowNode) => node.type !== 'text' && node.type !== 'upload';
+const runs = (node: FlowNode) => !givesOnly(node.type);
 // Whether the node's job (or LLM request) was started at `at` or later.
 const startedSince = (node: FlowNode, at: string) => (node.submitting?.at ?? node.pendingJob?.submittedAt ?? '') >= at;
 const errorOf = (result: RunnerResult) => ('error' in result.body ? result.body.error : `Answered ${result.status}`);

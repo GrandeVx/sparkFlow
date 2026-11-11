@@ -5,6 +5,7 @@ import type { Takes } from '../api/library';
 import { fileUrl, useJob } from '../api/studio';
 import { uploadFile } from '../api/upload';
 import { entryBox } from './LibraryPage';
+import { recentChoices } from './useSaveEntry';
 import { slotWords } from './words';
 
 export const button =
@@ -41,7 +42,7 @@ export function SlotCard({ kind, slot, picture, history, takes, blocked, onGener
   const [upload, setUpload] = useState<{ progress: number; error?: string } | null>(null);
   const running = takes?.running === true;
   const progress = useProgress(running ? takes.job : null);
-  const choices = [...(takes?.pictures ?? []), ...history.toReversed()].filter((one, index, all) => all.indexOf(one) === index);
+  const choices = recentChoices(takes?.pictures ?? [], history, picture);
 
   const choose = async (file: File) => {
     setUpload({ progress: 0 });

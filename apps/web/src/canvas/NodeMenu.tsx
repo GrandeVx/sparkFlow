@@ -6,6 +6,7 @@ import { runFrom, runNode, useRuns } from '../run/runs';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../ui/Menu';
 import { deleteGenerationOf, deleteNodes } from './deletion';
 import { closeNodeMenu, download, shownAsset, startRename, useNodeMenu } from './nodeActions';
+import { runActions } from './runActions';
 import { useCanvas } from './store';
 
 // A node's actions, at the pointer (right-click) or under the params bar's "more" button.
@@ -18,10 +19,10 @@ export function NodeMenu() {
   const { fitView } = useReactFlow();
   if (open === null || node === undefined) return null;
 
-  const runs = node.type !== 'text' && node.type !== 'upload';
   const busy = node.data.pendingJob !== undefined || node.data.submitting !== undefined || chain?.steps.some((step) => step.node === node.id) === true;
   const asset = shownAsset(node);
-  const shown = runs ? shownGeneration(toFlowNode(node), viewing) : undefined;
+  const shown = shownGeneration(toFlowNode(node), viewing);
+  const actions = runActions(node.type ?? 'text', { busy, chainRunning: chain !== undefined, hasGeneration: shown !== undefined });
 
   return (
     <Menu open onOpenChange={(next) => !next && closeNodeMenu()}>
@@ -35,12 +36,12 @@ export function NodeMenu() {
         // The trigger is a point on screen: focus stays where the action puts it (the rename field, the canvas).
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
-        {runs && (
-          <MenuItem icon={<Play />} disabled={busy} onSelect={() => void runNode(node.id)}>
+        {actions.run !== undefined && (
+          <MenuItem icon={<Play />} disabled={!actions.run} onSelect={() => void runNode(node.id)}>
             Run
           </MenuItem>
         )}
-        <MenuItem icon={<SkipForward />} disabled={busy || chain !== undefined} onSelect={() => void runFrom(node.id)}>
+        <MenuItem icon={<SkipForward />} disabled={!actions.runFrom} onSelect={() => void runFrom(node.id)}>
           Run from here
         </MenuItem>
         <MenuItem icon={<Download />} disabled={asset === undefined} onSelect={() => asset && download(asset, node.data.name)}>
@@ -57,8 +58,8 @@ export function NodeMenu() {
           Focus node
         </MenuItem>
         <MenuSeparator />
-        {runs && (
-          <MenuItem icon={<X />} disabled={shown === undefined || busy} onSelect={() => shown && deleteGenerationOf(node.id, shown.id)}>
+        {actions.deleteGeneration !== undefined && (
+          <MenuItem icon={<X />} disabled={!actions.deleteGeneration} onSelect={() => shown && deleteGenerationOf(node.id, shown.id)}>
             Delete generation
           </MenuItem>
         )}

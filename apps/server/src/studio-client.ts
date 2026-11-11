@@ -40,8 +40,8 @@ export type StudioClient = {
   // Asks Studio to give back what its idle modules hold (see memory.ts): a fixed, empty request.
   releaseMemory(): Promise<{ ok: true } | Refused>;
   // The structured prompt Studio writes for a clip on reference pictures (`POST /api/compose`, see core's
-  // compose.ts). Writes nothing in Studio. Throws Studio's reason, or that it is unreachable.
-  compose(body: ComposeBody): Promise<string>;
+  // compose.ts). Writes nothing in Studio. Throws when Studio is unreachable or answers unexpectedly.
+  compose(body: ComposeBody): Promise<{ ok: true; prompt: string } | Refused>;
 };
 
 // The routes of requests that are not `POST /api/jobs` (see requestTargets).
@@ -145,8 +145,7 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
     },
     async compose(body) {
       const res = await post('/api/compose', body);
-      if (!res.ok) throw new Error((await refused(res)).error);
-      return z.looseObject({ prompt: z.string().min(1) }).parse(await res.json()).prompt;
+      return res.ok ? { ok: true, prompt: z.looseObject({ prompt: z.string().min(1) }).parse(await res.json()).prompt } : refused(res);
     },
   };
 }

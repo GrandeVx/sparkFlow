@@ -27,7 +27,7 @@ function hash(text: string): string {
 // size too. A Video node whose references are declared to Studio (compose.ts) counts what it declares: the names and
 // descriptions of its characters and places.
 export function inputsHash(flow: Flow, nodeId: string, caps?: Capabilities): string {
-  const { node, inputs } = runInputs(flow, nodeId);
+  const { node, inputs } = runInputs(flow, nodeId, caps);
   if (node === undefined) return '';
   // An export: what it would be made of, so an equal export is not out of date (a reordered edge list, a disconnected
   // clip's leftover trim).
@@ -37,7 +37,7 @@ export function inputsHash(flow: Flow, nodeId: string, caps?: Capabilities): str
   // Looks only when there are some, so the outputs of nodes without them stay up to date.
   const looks = node.looks === undefined || node.looks.length === 0 ? [] : [node.looks];
   const fallback = caps && node.type === 'video' ? sizeFallback(caps, node.params) : null;
-  const composed = composeBody(flow, nodeId);
+  const composed = composeBody(flow, nodeId, caps);
   return hash(
     JSON.stringify([
       node.type,

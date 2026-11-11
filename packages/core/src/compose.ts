@@ -1,7 +1,8 @@
 import type { Flow } from './flow';
+import type { Capabilities } from './studio';
 import { resolveInputs } from './inputs';
 import { runInputs } from './mentions';
-import { declareReferences } from './references';
+import { declareReferences, libraryWords } from './references';
 import { joined, promptOf } from './adapters/shared';
 
 // The body of Studio's `POST /api/compose` for a Video node whose reference pictures come from Character and Place
@@ -11,8 +12,8 @@ import { joined, promptOf } from './adapters/shared';
 // (a Character node's voice speaks for its subject), in Studio's default words. Null when nothing is declared.
 export type ComposeBody = { references: number; fields: Record<string, string | boolean | string[]> };
 
-export function composeBody(flow: Flow, nodeId: string): ComposeBody | null {
-  const { node, inputs } = runInputs(flow, nodeId);
+export function composeBody(flow: Flow, nodeId: string, caps?: Capabilities): ComposeBody | null {
+  const { node, inputs } = runInputs(flow, nodeId, caps);
   if (node?.type !== 'video') return null;
   const { edges } = resolveInputs(flow, nodeId);
   const declared = declareReferences(edges);
@@ -23,7 +24,7 @@ export function composeBody(flow: Flow, nodeId: string): ComposeBody | null {
     const subject = edges.find((edge) => edge.port === 'refs' && edge.from.id === from && edge.from.type === 'character');
     const label = subject === undefined ? undefined : declared.labels[subject.id];
     const name = edges.find((edge) => edge.from.id === from)?.from.entry?.name;
-    const who = label ?? (name === undefined ? undefined : name.trim());
+    const who = label ?? (name === undefined ? undefined : libraryWords(name));
     return who === undefined || who === '' ? '' : `the voice timbre reference for ${who}'s voice`;
   };
   const notes = edges.filter((edge) => edge.port === 'refAudios').flatMap((edge) => edge.assets.map(() => voiceOf(edge.from.id)));

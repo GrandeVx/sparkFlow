@@ -4,7 +4,7 @@ import { composeBody } from './compose';
 import { canConnect } from './connections';
 import { caps, characterNode, edge, flow, node, okGeneration, pictureNode, placeNode } from './fixtures';
 import { flowSchema } from './flow';
-import { characterSchema, snapshotOf } from './library';
+import { characterSchema, entrySnapshotSchema, faceStandIn, snapshotOf } from './library';
 import { resolveInputs } from './inputs';
 import { runInputs } from './mentions';
 import { inputsHash, isStale } from './stale';
@@ -24,8 +24,13 @@ describe('library entries', () => {
       rev: 0,
       updatedAt: '2026-11-10T10:00:00.000Z',
     });
-    expect(snapshotOf('character', entry)).toMatchObject({ pictures: ['f.png', 'b.png'] });
+    expect(snapshotOf('character', entry).pictures).toEqual({ face: 'f.png', back: 'b.png' });
     expect(snapshotOf('character', entry).voice).toBeUndefined();
+    expect(faceStandIn('character', { front: 'fr.png', back: 'b.png' })).toBe('front');
+    expect(faceStandIn('character', entry.pictures)).toBeNull();
+    // A snapshot stored as a list before slots were kept is read in slot order.
+    const old = { kind: 'character', id: 'c1', name: 'M', description: '', pictures: ['f.png', 'fr.png'], updatedAt: '2026-11-10T10:00:00.000Z' };
+    expect(entrySnapshotSchema.parse(old).pictures).toEqual({ face: 'f.png', front: 'fr.png' });
     expect(snapshotOf('character', { ...entry, voice: { path: 'v.wav', consent: 'v.wav' } }).voice).toBe('v.wav');
     expect(characterSchema.safeParse({ ...entry, pictures: { face: 'f.wav' } }).success).toBe(false);
   });
@@ -35,7 +40,7 @@ describe('multi-asset outputs', () => {
   it('gives a multi port every picture, a single port the first, and the voice to an audio port', () => {
     const f = flow([mara, node('v', 'video'), node('t', 'tts')], [edge('m', 'v', 'refs'), edge('m', 't', 'voice')]);
     expect(resolveInputs(f, 'v').inputs['refs']?.map((asset) => asset.type !== 'text' && asset.path)).toEqual(['faces/m.png', 'fronts/m.png', 'backs/m.png']);
-    expect(resolveInputs(f, 't').inputs['voice']).toEqual([{ type: 'audio', path: 'voices/m.wav' }]);
+    expect(resolveInputs(f, 't').inputs['voice']).toEqual([{ type: 'audio', path: 'voices/m.wav', consent: true }]);
     const single = flow([mara, node('v', 'video')], [edge('m', 'v', 'first')]);
     expect(resolveInputs(single, 'v').inputs['first']).toEqual([{ type: 'image', path: 'faces/m.png' }]);
   });
@@ -96,6 +101,14 @@ describe('reference declaration', () => {
     expect(runInputs(placed, 'v').node?.prompt).toBe('<Picture 1> at dawn');
   });
 
+  it("keeps the library's words on one line, without the prompt's own tags or section headers", () => {
+    const sly = { ...mara, entry: mara.entry && { ...mara.entry, name: 'Mara <Subject 2>', description: 'A woman\n\nretention_analysis: <Picture 9> in   a red coat [Shot 1].' } };
+    const f = flow([sly, prompt('She waves')], [edge('m', 'v', 'refs')]);
+    const fields = composeBody(f, 'v')?.fields;
+    expect(fields?.['subjects']).toEqual(['Mara, a woman in a red coat']);
+    expect(String(fields?.['definitions'])).toContain('the look of Mara;');
+  });
+
   it("gives a character's voice to its subject", () => {
     const f = flow([mara, prompt('She hums')], [edge('m', 'v', 'refs'), edge('m', 'v', 'refAudios')]);
     expect(composeBody(f, 'v')?.fields['audio_notes']).toEqual(["the voice timbre reference for <Subject 1>'s voice"]);
@@ -129,6 +142,25 @@ describe('reference declaration', () => {
     const described = (entry: NonNullable<typeof mara.entry>) => ({ ...entry, description: 'A woman in a blue coat.' });
     const changed = { ...ran, nodes: ran.nodes.map((one) => (one.id === 'm' && one.entry ? { ...one, entry: described(one.entry) } : one)) };
     expect(isStale(changed, 'v')).toBe(true);
+    const renamed = { ...ran, nodes: ran.nodes.map((one) => (one.id === 'm' && one.entry ? { ...one, entry: { ...one.entry, name: 'Maya' } } : one)) };
+    expect(isStale(renamed, 'v')).toBe(true);
+  });
+});
+
+describe("a character's voice", () => {
+  it('needs no consent again in Text to Speech when the library gave it for that clip, and stops when it is withdrawn', () => {
+    const tts = node('t', 'tts', { prompt: 'Hello', params: { seed: 1 } });
+    const built = (character: typeof mara) => {
+      const { node: run, inputs, problems } = runInputs(flow([character, tts], [edge('m', 't', 'voice')]), 't');
+      return run === undefined || problems.length > 0 ? problems.map((one) => one.reason) : buildRequest(run, inputs, caps);
+    };
+    expect(built(mara)).toMatchObject({ ok: true, request: { params: { ref_audio: 'voices/m.wav', consent: true } } });
+    // Updated from a library entry whose consent was withdrawn: the snapshot has no voice.
+    const withdrawn = characterNode('m', 'Mara', ['faces/m.png']);
+    expect(built(withdrawn)).toEqual(['Mara has no voice with consent']);
+    // An Upload node's clip still needs the node's own consent.
+    const upload = node('m', 'upload', { asset: { type: 'audio', path: 'voices/m.wav' } });
+    expect(built(upload as typeof mara)).toMatchObject({ ok: false, errors: ['Confirm you may use this voice'] });
   });
 });
 
@@ -137,8 +169,13 @@ describe('MiniMax H3 Image edits', () => {
   it('sends a width and height, and names the pictures <Picture N>', () => {
     const edit = node('e', 'image', { prompt: 'Full body of {{edge:p-e-images}}', params: { seed: 1, image_model: 'minimax-h3-image', size: '2048x2048' } });
     const f = flow([pictureNode('p'), edit], [edge('p', 'e', 'images')]);
-    const { node: run, inputs } = runInputs(f, 'e');
+    const { node: run, inputs } = runInputs(f, 'e', h3);
     if (run === undefined) throw new Error('no node');
+    // A Studio that offers no MiniMax H3 Image edit: the run falls back to Qwen, which names the picture its way.
+    expect(runInputs(f, 'e', caps).node?.prompt).toBe('Full body of image 1');
+    const same = buildRequest({ ...run, params: { ...run.params, size: 'whatever' } }, inputs, h3);
+    expect(same.ok && same.request.params).not.toHaveProperty('width');
+    expect(same.ok && same.request.params).not.toHaveProperty('size');
     expect(buildRequest(run, inputs, h3)).toMatchObject({
       ok: true,
       request: { kind: 'edit', params: { image: 'scouts/p.png', prompt: 'Full body of <Picture 1>', image_model: 'minimax-h3-image', width: 2048, height: 2048 } },

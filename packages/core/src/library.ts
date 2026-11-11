@@ -46,34 +46,54 @@ export const placeSchema = z.object({
 export type Place = z.infer<typeof placeSchema>;
 export type LibraryEntry = Character | Place;
 
+const allSlots = [...librarySlots.character, ...librarySlots.place] as const;
+
 // What a Character or Place node keeps of its entry: enough to run as it was when the entry changes or is deleted.
-// `updatedAt` is the entry's, to tell that the library has changed since.
-export const entrySnapshotSchema = z.object({
-  kind: z.enum(libraryKinds),
-  id: idSchema,
-  name: z.string(),
-  description: z.string(),
-  // In slot order (see librarySlots).
-  pictures: z.array(picture),
-  voice: typed('audio').optional(),
-  updatedAt: isoSchema,
-});
+// `updatedAt` is the entry's, to tell that the library has changed since. A snapshot made before pictures were kept
+// by slot (a list in slot order) is read that way.
+export const entrySnapshotSchema = z.preprocess(
+  (value) => {
+    if (typeof value !== 'object' || value === null || !('pictures' in value) || !Array.isArray(value.pictures)) return value;
+    const slots: readonly string[] = 'kind' in value && value.kind === 'place' ? librarySlots.place : librarySlots.character;
+    return { ...value, pictures: Object.fromEntries(value.pictures.map((path: unknown, i: number) => [slots[i] ?? `extra${i}`, path])) };
+  },
+  z.object({
+    kind: z.enum(libraryKinds),
+    id: idSchema,
+    name: z.string(),
+    description: z.string(),
+    pictures: z.partialRecord(z.enum(allSlots), picture),
+    // Present only with the consent given in the library for this clip (see snapshotOf).
+    voice: typed('audio').optional(),
+    updatedAt: isoSchema,
+  }),
+);
 export type EntrySnapshot = z.infer<typeof entrySnapshotSchema>;
 
-// The node's copy of `entry`. A voice comes only with the consent given for that clip.
-export function snapshotOf(kind: LibraryKind, entry: LibraryEntry): EntrySnapshot {
-  const slots: readonly string[] = librarySlots[kind];
-  const pictures = slots.flatMap((slot) => {
-    const path = (entry.pictures as Partial<Record<string, string>>)[slot];
+// The pictures of an entry or a snapshot, in slot order (see librarySlots).
+export function picturesOf(kind: LibraryKind, pictures: Partial<Record<LibrarySlot, string>>): string[] {
+  return librarySlots[kind].flatMap((slot) => {
+    const path = pictures[slot];
     return path === undefined ? [] : [path];
   });
+}
+
+// The slot whose picture stands in for a character's missing face (the first a video declares it by), or null when
+// it has a face or no picture at all.
+export function faceStandIn(kind: LibraryKind, pictures: Partial<Record<LibrarySlot, string>>): LibrarySlot | null {
+  if (kind !== 'character' || pictures.face !== undefined) return null;
+  return librarySlots.character.find((slot) => pictures[slot] !== undefined) ?? null;
+}
+
+// The node's copy of `entry`. A voice comes only with the consent given in the library for that clip.
+export function snapshotOf(kind: LibraryKind, entry: LibraryEntry): EntrySnapshot {
   const voice = 'voice' in entry && entry.voice?.consent === entry.voice?.path ? entry.voice?.path : undefined;
   return {
     kind,
     id: entry.id,
     name: entry.name,
     description: entry.description,
-    pictures,
+    pictures: { ...entry.pictures },
     ...(voice === undefined ? {} : { voice }),
     updatedAt: entry.updatedAt,
   };

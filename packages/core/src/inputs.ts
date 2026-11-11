@@ -1,5 +1,6 @@
 import type { Asset } from './assets';
 import type { Flow, FlowNode, Generation } from './flow';
+import { picturesOf } from './library';
 import { nodeType, type PortType } from './nodes';
 
 // The types a node gives: an Upload node its file's (none without one), any other its type's outputs.
@@ -22,10 +23,12 @@ export function nodeOutput(node: FlowNode): Asset[] {
   if (node.type === 'text') return node.prompt.trim() === '' ? [] : [{ type: 'text', text: node.prompt }];
   if (node.type === 'upload') return node.asset === undefined ? [] : [node.asset];
   if (node.type === 'character' || node.type === 'place') {
-    const { pictures = [], voice } = node.entry ?? {};
+    const { entry } = node;
+    if (entry === undefined) return [];
     return [
-      ...pictures.map((path) => ({ type: 'image' as const, path })),
-      ...(voice === undefined ? [] : [{ type: 'audio' as const, path: voice }]),
+      ...picturesOf(entry.kind, entry.pictures).map((path) => ({ type: 'image' as const, path })),
+      // The library's consent for this clip goes with it (snapshotOf): a Text to Speech node does not ask again.
+      ...(entry.voice === undefined ? [] : [{ type: 'audio' as const, path: entry.voice, consent: true as const }]),
     ];
   }
   return selectedGeneration(node)?.assets ?? [];

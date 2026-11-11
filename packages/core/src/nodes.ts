@@ -95,6 +95,10 @@ export const promptPort: Partial<Record<NodeType, string>> = {
   llm: 'prompt',
 };
 
+// Node types that only give what they hold (a text, a file, a library entry): they never run, and a "Run from here"
+// started at one runs the nodes it feeds.
+export const givesOnly = (type: NodeType): boolean => type === 'text' || type === 'upload' || type === 'character' || type === 'place';
+
 export function inputPort(type: NodeType, port: string): PortDef | undefined {
   return nodeType(type).inputs.find((input) => input.id === port);
 }

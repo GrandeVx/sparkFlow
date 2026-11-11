@@ -6,7 +6,7 @@ import { createApp } from './app';
 import { loadConfig } from './config';
 import { createFlowStore } from './flows/store';
 import { createEntryStore } from './library/store';
-import { createWorkshop } from './library/workshop';
+import { createWorkshop, entryNamed } from './library/workshop';
 import { llmClient, loadProviders } from './llm/client';
 import { runCommand } from './llm/command';
 import { llmServices } from './llm/service';
@@ -31,7 +31,7 @@ function start() {
   // The library's pictures: their own flows (one per entry, under <DATA_DIR>/library) and runner, sharing the store
   // and so its locks.
   const pictures = createFlowStore(path.join(config.dataDir, 'library'));
-  const pictureRunner = createRunner({ store: pictures, studio, signal: shutdown.signal, studioBlocked });
+  const pictureRunner = createRunner({ store: pictures, studio, signal: shutdown.signal, studioBlocked, named: entryNamed });
   const library = {
     characters: createEntryStore(config.dataDir, 'characters', characterSchema),
     places: createEntryStore(config.dataDir, 'places', placeSchema),

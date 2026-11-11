@@ -1,13 +1,14 @@
-import { snapshotOf, type EntrySnapshot, type LibraryEntry, type LibraryKind } from '@spark-flow/core';
+import { librarySlots, snapshotOf, type EntrySnapshot, type LibraryEntry, type LibraryKind } from '@spark-flow/core';
 import type { NodeProps } from '@xyflow/react';
 import { AudioLines } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'wouter';
 import { useEntries } from '../api/library';
 import { fileUrl } from '../api/studio';
 import { useCanvas } from '../canvas/store';
-import type { CanvasNode } from '../flow/convert';
+import { VOICE_HANDLE, type CanvasNode } from '../flow/convert';
 import { EntryCover } from '../library/LibraryPage';
-import { kindWords } from '../library/words';
+import { kindWords, slotWords, standInNote } from '../library/words';
 import { mediaClip, NodeFrame } from './NodeFrame';
 import { ParamsBar } from './ParamsBar';
 import { OutputPort } from './PortHandle';
@@ -26,15 +27,24 @@ export function EntryNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
   const entries = useEntries(kind);
   const updateNode = useCanvas((state) => state.updateNode);
   const kept = data.entry;
+  // Choosing another entry: the copy kept stays until one is picked, so closing the list changes nothing.
+  const [picking, setPicking] = useState(false);
+  // An edge into an audio port leaves from the voice handle (see outputHandle), which shows while there is one.
+  const voiced = useCanvas((state) => kind === 'character' && state.edges.some((edge) => edge.source === id && edge.sourceHandle === VOICE_HANDLE));
   const live = kept && entries.data?.find((entry) => entry.id === kept.id);
   const fresh = live && snapshotOf(kind, live);
-  const choose = (entry: LibraryEntry) => updateNode(id, { entry: snapshotOf(kind, entry), name: entry.name });
+  const choose = (entry: LibraryEntry) => {
+    updateNode(id, { entry: snapshotOf(kind, entry), name: entry.name });
+    setPicking(false);
+  };
+  const listing = kept === undefined || picking;
+  const note = kept && standInNote(kind, kept.pictures);
 
   const bar = (
     <ParamsBar id={id} params={data.params} specs={{}}>
       {kept && (
         <>
-          <button type="button" onClick={() => updateNode(id, { entry: undefined })} className={action}>
+          <button type="button" onClick={() => setPicking(!picking)} aria-pressed={picking} className={action}>
             Change
           </button>
           {live && (
@@ -51,9 +61,16 @@ export function EntryNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
     <NodeFrame id={id} type={type} name={data.name} selected={selected} bar={bar}>
       <div className="relative">
         <div className={mediaClip(kept === undefined)}>
-          {kept === undefined ? (
+          {listing ? (
             <div className="nodrag nowheel flex max-h-72 flex-col gap-0.5 overflow-y-auto bg-media p-1.5">
-              <span className="px-2 pt-1 pb-1.5 text-xs text-fg-subtle">Choose a {words.one}</span>
+              <span className="flex items-center justify-between px-2 pt-1 pb-1.5 text-xs text-fg-subtle">
+                Choose a {words.one}
+                {kept && (
+                  <button type="button" onClick={() => setPicking(false)} className="font-medium text-fg hover:underline">
+                    Keep {kept.name}
+                  </button>
+                )}
+              </span>
               {entries.data?.map((entry) => (
                 <button
                   key={entry.id}
@@ -79,22 +96,23 @@ export function EntryNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
             </div>
           ) : kind === 'character' ? (
             <div className="grid grid-cols-3 gap-px bg-line">
-              {[0, 1, 2].map((index) => {
-                const path = kept.pictures[index];
+              {librarySlots.character.map((slot) => {
+                const path = kept?.pictures[slot];
                 return path ? (
-                  <img key={index} src={fileUrl(path)} alt="" loading="lazy" draggable={false} className="aspect-square w-full bg-media object-cover" />
+                  <img key={slot} src={fileUrl(path)} alt={slotWords[slot].label} title={slotWords[slot].label} loading="lazy" draggable={false} className="aspect-square w-full bg-media object-cover" />
                 ) : (
-                  <span key={index} className="aspect-square bg-media" />
+                  <span key={slot} title={`No ${slotWords[slot].label.toLowerCase()} picture`} className="aspect-square bg-media" />
                 );
               })}
             </div>
-          ) : kept.pictures[0] ? (
-            <img src={fileUrl(kept.pictures[0])} alt="" loading="lazy" draggable={false} className="block aspect-video w-full bg-media object-cover" />
+          ) : kept?.pictures.plate ? (
+            <img src={fileUrl(kept.pictures.plate)} alt="" loading="lazy" draggable={false} className="block aspect-video w-full bg-media object-cover" />
           ) : (
             <span className="block aspect-video bg-media" />
           )}
         </div>
         <OutputPort nodeId={id} type="image" />
+        {(kept?.voice !== undefined || voiced) && <OutputPort nodeId={id} type="audio" handle={VOICE_HANDLE} />}
       </div>
       {kept && (
         <div className="flex flex-col gap-1 px-4 py-3">
@@ -108,6 +126,7 @@ export function EntryNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
             )}
           </span>
           <p className="line-clamp-2 text-xs text-fg-muted">{kept.description || 'No description'}</p>
+          {note && <p className="text-xs text-warning">{note}.</p>}
           {entries.isSuccess && live === undefined && (
             <p className="text-xs text-fg-subtle">Deleted from the library: this node runs from the copy it keeps.</p>
           )}

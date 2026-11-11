@@ -71,6 +71,9 @@ function withRecipe(flow: Flow, slot: LibrarySlot, made: Recipe, source: string 
   return { ...flow, nodes: [...others, upload, node], edges: [...edges, edge] };
 }
 
+// An entry's flow of pictures in words, for the runner (studioActivity): "The character "Mara"".
+export const entryNamed = (flow: Flow) => `The ${flow.nodes.some((node) => node.id === 'plate') ? 'place' : 'character'} "${flow.name}"`;
+
 const refused = (error: string): RunnerResult => ({ status: 400, body: { error } });
 
 // The library's pictures are made through the runner, in a flow of their own per entry (same id, kept apart from the

@@ -46,8 +46,11 @@ export const imageAdapter: Adapter = (node, inputs, caps) => {
         // takes this and `image_model: "qwen-full"` alike.
         ...(image_model === 'qwen-full' ? { image_model: 'qwen', base: true } : { image_model }),
         // MiniMax H3 Image takes its size as width and height (see nodeOptions); Qwen its own or about `resolution`.
+        // With none, Studio follows the first picture's size (a portrait stays a portrait).
         ...(image_model === h3ImageModel
-          ? { width: Number(String(size).split('x')[0]), height: Number(String(size).split('x')[1]) }
+          ? size === 'source'
+            ? {}
+            : { width: Number(String(size).split('x')[0]), height: Number(String(size).split('x')[1]) }
           : size === 'source'
             ? { size }
             : { size: 'model', resolution: size }),

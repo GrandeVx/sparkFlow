@@ -24,7 +24,8 @@ export function VoiceSection({ id, params }: { id: string; params: NodeData['par
       const from = edge && state.nodes.find((node) => node.id === edge.source);
       if (edge === undefined) return undefined;
       const clip = from && nodeOutput(toFlowNode(from)).find((asset) => asset.type === 'audio');
-      return { name: from?.data.name ?? 'A clip', clip: clip?.type === 'audio' ? clip.path : undefined };
+      const audio = clip?.type === 'audio' ? clip : undefined;
+      return { name: from?.data.name ?? 'A clip', clip: audio?.path, library: audio?.consent === true };
     }),
   );
   const set = (key: string, value: string) => updateNode(id, { params: { ...params, [key]: value } });
@@ -45,19 +46,23 @@ export function VoiceSection({ id, params }: { id: string; params: NodeData['par
         <span className="size-2 shrink-0 rounded-full bg-port-audio" />
         <span className="truncate">Voice: {voice.name}</span>
       </span>
-      <label className="nodrag flex items-start gap-2 text-fg">
-        <input
-          type="checkbox"
-          checked={consentGiven(params, voice.clip)}
-          disabled={voice.clip === undefined}
-          onChange={(event) => voice.clip !== undefined && updateNode(id, { params: withConsent(params, voice.clip, event.target.checked) })}
-          className="mt-0.5 size-3.5 shrink-0 accent-fg"
-        />
-        <span>
-          I have the speaker's consent to clone this voice
-          {note && <span className="block text-xs text-fg-subtle">{note}</span>}
-        </span>
-      </label>
+      {voice.library ? (
+        <p className="text-xs text-fg-muted">Consent for this clip was given in the library.</p>
+      ) : (
+        <label className="nodrag flex items-start gap-2 text-fg">
+          <input
+            type="checkbox"
+            checked={consentGiven(params, voice.clip)}
+            disabled={voice.clip === undefined}
+            onChange={(event) => voice.clip !== undefined && updateNode(id, { params: withConsent(params, voice.clip, event.target.checked) })}
+            className="mt-0.5 size-3.5 shrink-0 accent-fg"
+          />
+          <span>
+            I have the speaker's consent to clone this voice
+            {note && <span className="block text-xs text-fg-subtle">{note}</span>}
+          </span>
+        </label>
+      )}
       <input
         aria-label="What the clip says"
         value={typeof refText === 'string' ? refText : ''}

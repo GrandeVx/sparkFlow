@@ -1,4 +1,4 @@
-import { nodeOutput, type Asset } from '@spark-flow/core';
+import { givesOnly, nodeOutput, type Asset } from '@spark-flow/core';
 import { create } from 'zustand';
 import { fileUrl } from '../api/studio';
 import { toFlowNode, type CanvasNode } from '../flow/convert';
@@ -21,7 +21,7 @@ export const endRename = () => useNodeMenu.setState({ renaming: null });
 
 // What the node shows now and so what Download saves: the take stepped to, else its output.
 export function shownAsset(node: CanvasNode): Asset | undefined {
-  if (node.type === 'text' || node.type === 'upload') return nodeOutput(toFlowNode(node))[0];
+  if (node.type !== undefined && givesOnly(node.type)) return nodeOutput(toFlowNode(node))[0];
   const shown = shownGeneration(toFlowNode(node), useRuns.getState().viewing[node.id]);
   return shown?.status === 'ok' ? shown.assets[0] : undefined;
 }

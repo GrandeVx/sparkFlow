@@ -1,6 +1,6 @@
 import { inputPort, nodeType, outputType, type NodeType, type PortType } from '@spark-flow/core';
 import { AudioLines, Clapperboard, Film, ImageIcon, MapPin, Music, Scaling, Sparkles, Type, Upload, UserRound, type LucideIcon } from 'lucide-react';
-import { toFlowNode, type CanvasNode } from '../flow/convert';
+import { toFlowNode, VOICE_HANDLE, type CanvasNode } from '../flow/convert';
 
 // How each node type is named and drawn.
 export const nodeCatalog: Record<NodeType, { label: string; menu: string; icon: LucideIcon; width: number }> = {
@@ -29,7 +29,7 @@ export const portBg: Record<PortType, string> = {
 
 // The type a handle carries: a node's output, or one of its input ports.
 export function handleType(node: CanvasNode, handle: { id?: string | null; type: 'source' | 'target' }): PortType | null {
-  if (handle.type === 'source') return outputType(toFlowNode(node));
+  if (handle.type === 'source') return handle.id === VOICE_HANDLE ? 'audio' : outputType(toFlowNode(node));
   return (node.type && inputPort(node.type, handle.id ?? '')?.type) ?? null;
 }
 

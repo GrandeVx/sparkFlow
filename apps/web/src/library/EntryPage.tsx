@@ -8,7 +8,7 @@ import { Confirm } from '../ui/Confirm';
 import { button, SlotCard } from './SlotCard';
 import { useSaveEntry, withPicture } from './useSaveEntry';
 import { VoiceField } from './VoiceField';
-import { kindWords, slotWords } from './words';
+import { kindWords, slotWords, standInNote } from './words';
 
 // The slot a slot's picture is made from: the front from the face, the back from the front.
 const source: Partial<Record<LibrarySlot, LibrarySlot>> = { front: 'face', back: 'front' };
@@ -125,6 +125,7 @@ export function EntryPage({ kind, id }: { kind: LibraryKind; id: string }) {
         <p className="mt-3 text-[13px] text-danger">{(save.error ?? action.error ?? takes.error)?.message}</p>
       )}
       <Steps kind={kind} entry={current} />
+      {standInNote(kind, current.pictures) && <p className="mt-4 text-[13px] text-warning">{standInNote(kind, current.pictures)}.</p>}
       <div className={`mt-8 grid gap-5 ${kind === 'character' ? 'grid-cols-3' : 'grid-cols-2'}`}>
         {librarySlots[kind].map((slot) => {
           const from = source[slot];

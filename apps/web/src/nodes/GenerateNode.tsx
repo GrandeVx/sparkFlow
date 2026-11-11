@@ -1,4 +1,5 @@
 import {
+  clipEngine,
   editModelNotice,
   engineSteps,
   estimateBody,
@@ -122,7 +123,7 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   );
 
   return (
-    <NodeFrame id={id} type={type} name={data.name} selected={selected} model={model} bar={bar}>
+    <NodeFrame id={id} type={type} name={data.name} selected={selected} model={(caps && type === 'video' && clipEngine(caps, data.params, references > 0)) || model} bar={bar}>
       <div className="relative">
         <div className={`relative ${mediaClip()}`}>
           {run.running && run.view.state !== 'idle' ? <RunProgress view={run.view} behind={still} /> : still}

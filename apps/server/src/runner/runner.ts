@@ -3,6 +3,7 @@ import {
   buildLlmRequest,
   buildRequest,
   composeBody,
+  givesOnly,
   inputsHash,
   limiter,
   resolveInputs,
@@ -65,6 +66,8 @@ type RunnerOptions = {
   signal?: AbortSignal;
   // Why Studio must not be given work now (an LLM is loading into memory), or null.
   studioBlocked?: () => Promise<string | null>;
+  // What a flow is called in studioActivity's words: `The flow "Fox"` unless said otherwise (a library entry's).
+  named?: (flow: Flow) => string;
 };
 
 const fail = (status: ContentfulStatusCode, error: string, problems?: InputProblem[]): RunnerResult => ({
@@ -88,6 +91,7 @@ export function createRunner({
   token = () => randomBytes(4).toString('hex'),
   signal,
   studioBlocked = async () => null,
+  named = (flow) => `The flow "${flow.name}"`,
 }: RunnerOptions): Runner {
   // Job ids and submit tokens being followed, so each is followed once.
   const following = new Set<string>();
@@ -274,16 +278,17 @@ export function createRunner({
     return buildCompositionRequest(node, edges, Object.fromEntries(probes), caps);
   }
 
-  // A Video node with Character or Place references: once the request is valid, Studio writes its prompt.
-  async function composed(built: Built, body: ComposeBody | null): Promise<Built> {
+  // A Video node with Character or Place references: once the request is valid, Studio writes its prompt. Studio's
+  // refusal is the node's to fix (400); Studio unreachable, or an answer we cannot read, is ours to report (502).
+  async function composed(built: Built, body: ComposeBody | null): Promise<Built | RunnerResult> {
     if (!built.ok || body === null) return built;
-    try {
-      const prompt = await studio.compose(body);
-      return { ok: true, request: { ...built.request, params: { ...built.request.params, prompt } } };
-    } catch (error) {
+    const answer = await studio.compose(body).catch((error: unknown) => {
       console.error('[runner] composing a prompt failed:', error);
-      return { ok: false, errors: [`Studio did not write the prompt for the references: ${errorText(error)}`] };
-    }
+      return null;
+    });
+    if (answer === null) return fail(502, 'Studio is unreachable or answered unexpectedly: it did not write the prompt for the references');
+    if (!answer.ok) return fail(ours(answer.status), `Studio did not write the prompt for the references: ${answer.error}`);
+    return { ok: true, request: { ...built.request, params: { ...built.request.params, prompt: answer.prompt } } };
   }
 
   const refusal = (problems: InputProblem[]) => fail(400, problems.map((problem) => problem.reason).join('; '), problems);
@@ -329,6 +334,7 @@ export function createRunner({
     const flow = await store.get(flowId);
     const stored = nodeIn(flow, nodeId);
     if (flow === null || stored === undefined) return fail(404, 'No such flow or node');
+    if (givesOnly(stored.type)) return fail(400, `A ${stored.type} node gives what it holds and does not run; "Run from here" runs what it feeds`);
     if (!claimable(flow, stored, chainId)) return busy(flow, nodeId);
     if (stored.type === 'llm') return startLlm(flow, nodeId, chainId);
     const caps = await studio.capabilities().catch((error: unknown) => {
@@ -336,7 +342,7 @@ export function createRunner({
       return null;
     });
     if (caps === null) return fail(502, 'Studio is unreachable or answered unexpectedly');
-    const { node = stored, inputs, problems } = runInputs(flow, nodeId);
+    const { node = stored, inputs, problems } = runInputs(flow, nodeId, caps);
     if (problems.length > 0) return refusal(problems);
     // A run without a seed of its own gets a fresh one, so each run is a new take.
     const own = node.params['seed'];
@@ -344,7 +350,8 @@ export function createRunner({
     const built =
       node.type === 'composition'
         ? await buildComposition(flow, node, caps)
-        : await composed(buildRequest(seeded, inputs, caps), composeBody(flow, nodeId));
+        : await composed(buildRequest(seeded, inputs, caps), composeBody(flow, nodeId, caps));
+    if ('status' in built) return built;
     if (!built.ok) return fail(400, built.errors.join('; '));
     // Checked last, so as little time as possible passes before the claim.
     const blocked = await studioBlocked();
@@ -478,7 +485,7 @@ export function createRunner({
         const flow = await store.get(id);
         const studioRun = flow?.nodes.some((node) => node.submitting !== undefined || (node.pendingJob !== undefined && node.pendingJob.request.target !== 'llm'));
         if (flow && (studioRun || flow.chain?.status === 'running')) {
-          return `The flow "${flow.name}" has ${studioRun ? 'a run in Studio' : 'a "Run from here" in progress'}`;
+          return `${named(flow)} has ${studioRun ? 'a run in Studio' : 'a "Run from here" in progress'}`;
         }
       }
       return null;

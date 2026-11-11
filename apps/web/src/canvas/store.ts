@@ -1,7 +1,7 @@
 import { type Flow, type NodeType, type PortType } from '@spark-flow/core';
 import { applyEdgeChanges, applyNodeChanges, type EdgeChange, type NodeChange, type XYPosition } from '@xyflow/react';
 import { create } from 'zustand';
-import { docKey, toCanvas, toFlow, type CanvasEdge, type CanvasNode, type FlowMeta, type NodeData } from '../flow/convert';
+import { docKey, outputHandle, toCanvas, toFlow, type CanvasEdge, type CanvasNode, type FlowMeta, type NodeData } from '../flow/convert';
 import { withoutConsent } from '../nodes/consent';
 import { nodeCatalog } from './catalog';
 import { newId } from '../ui/ids';
@@ -221,7 +221,7 @@ export const useCanvas = create<CanvasState>()((set, get) => {
       const edge: CanvasEdge = {
         id: newId(),
         source,
-        sourceHandle: 'out',
+        sourceHandle: outputHandle(get().nodes.find((node) => node.id === source)?.type, type),
         target,
         targetHandle: port,
         type: 'typed',

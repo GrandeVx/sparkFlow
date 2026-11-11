@@ -10,6 +10,12 @@ export type CanvasEdge = Edge<{ type: PortType }>;
 export type FlowMeta = Omit<Flow, 'nodes' | 'edges'>;
 
 export const OUTPUT_HANDLE = 'out';
+// A second output, for a type a node gives besides its first: a Character node's voice.
+export const VOICE_HANDLE = 'out-audio';
+
+// The output handle an edge carrying `type` leaves a node of `nodeType` from.
+export const outputHandle = (nodeType: NodeType | undefined, type: PortType) =>
+  nodeType === 'character' && type === 'audio' ? VOICE_HANDLE : OUTPUT_HANDLE;
 
 export function toFlowNode(node: CanvasNode): FlowNode {
   return { ...node.data, id: node.id, type: node.type ?? 'text', position: node.position };
@@ -25,7 +31,7 @@ export function toCanvasEdge(edge: FlowEdge, nodes: readonly FlowNode[]): Canvas
   return {
     id: edge.id,
     source: edge.from.node,
-    sourceHandle: OUTPUT_HANDLE,
+    sourceHandle: outputHandle(nodes.find((node) => node.id === edge.from.node)?.type, type),
     target: edge.to.node,
     targetHandle: edge.to.port,
     type: 'typed',

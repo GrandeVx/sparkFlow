@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { caps } from './fixtures';
 import { modelCatalogue } from './catalogue';
-import { editModelNotice, engineSteps, h3ImageModel, nodeOptions, paramValue, pictureSizeFits, pictureSizes, upscaleMethods } from './options';
+import { clipEngine, editModelNotice, engineSteps, h3ImageModel, nodeOptions, paramValue, pictureSizeFits, pictureSizes, upscaleMethods } from './options';
 import { capabilitiesSchema } from './studio';
 
 const h3 = { id: h3ImageModel, label: 'MiniMax H3 Image', note: '6 steps, native high resolution image generation' };
@@ -120,5 +120,14 @@ describe('video steps', () => {
     expect(engineSteps(caps, { quality: 'h3' }, false)).toBe(20);
     expect(engineSteps(caps, { quality: 'fh4' }, true)).toBe(20);
     expect(nodeOptions('video', caps, false, { quality: 'fh4' }).ranges['steps']).toEqual({ min: 1, max: 50, default: 4, integer: true });
+  });
+});
+
+describe('clipEngine', () => {
+  it('says the passes a clip really runs: Ref2VA with references, passes set by hand first', () => {
+    expect(clipEngine(caps, {}, false)).toBe('FastH3: 8 passes');
+    expect(clipEngine(caps, {}, true)).toBe('MiniMax H3 Ref2VA: 20 passes');
+    expect(clipEngine(caps, { steps: 12 }, true)).toBe('MiniMax H3 Ref2VA: 12 passes');
+    expect(clipEngine(caps, { quality: 'fh4', steps: '' }, false)).toBe('FastH3: 4 passes');
   });
 });

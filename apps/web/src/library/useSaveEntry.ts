@@ -33,3 +33,12 @@ export function withPicture(entry: LibraryEntry, slot: LibrarySlot, path: string
   const unique = kept.filter((one, index) => kept.lastIndexOf(one) === index);
   return { ...entry, pictures: { ...pictures, [slot]: path }, history: { ...history, [slot]: unique } } as LibraryEntry;
 }
+
+// The pictures a slot offers to pick from: its takes (newest first), then earlier picks and uploads (newest first),
+// each once, at most `most`, and always the one in use. Only the list is cut: no file is ever deleted, as flows may
+// still point to any of them.
+export function recentChoices(takes: readonly string[], history: readonly string[], picture: string | undefined, most = 12): string[] {
+  const all = [...takes, ...history.toReversed()].filter((one, index, list) => list.indexOf(one) === index);
+  const recent = all.slice(0, most);
+  return picture === undefined || recent.includes(picture) || !all.includes(picture) ? recent : [...recent.slice(0, most - 1), picture];
+}

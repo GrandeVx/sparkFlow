@@ -9,7 +9,8 @@ export const assetPathSchema = z
     "a path inside Studio's data folder",
   );
 
-export const mediaAssetSchema = z.object({ type: z.enum(['image', 'video', 'audio']), path: assetPathSchema });
+// `consent`: a voice clip whose speaker's consent to clone it was given in the library (a Character node's voice).
+export const mediaAssetSchema = z.object({ type: z.enum(['image', 'video', 'audio']), path: assetPathSchema, consent: z.literal(true).optional() });
 export const assetSchema = z.union([z.object({ type: z.literal('text'), text: z.string() }), mediaAssetSchema]);
 export type MediaAsset = z.infer<typeof mediaAssetSchema>;
 export type Asset = z.infer<typeof assetSchema>;

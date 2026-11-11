@@ -148,9 +148,11 @@ function params(type: NodeType, caps: Capabilities, editing: boolean, chosen: Pa
     case 'image': {
       if (editing) {
         const model = spec(editModels(caps));
-        // MiniMax H3 Image edits at a size asked for, up to 16 megapixels (Studio's note in /api/edit/state).
+        // MiniMax H3 Image edits at the first picture's size unless one is asked for, up to 16 megapixels (Studio's
+        // note in /api/edit/state): its picture sizes that fit, after "the same".
         const h3 = paramValue(chosen, 'image_model', model) === h3ImageModel;
-        const sizes = h3 ? pictureSizes(h3ImageModel).filter((one) => editable(String(one.value))) : editSizes;
+        const same = { value: 'source', label: 'Same as the picture', note: "The edited picture's own size and shape" };
+        const sizes = h3 ? [same, ...pictureSizes(h3ImageModel).filter((one) => editable(String(one.value)))] : editSizes;
         return { image_model: model, size: spec(sizes) };
       }
       const model = spec(models(state.image_models));
@@ -232,6 +234,17 @@ export function engineSteps(caps: Capabilities, chosen: Params, referenced: bool
   const engine = paramValue(chosen, 'quality', params('video', caps, false, chosen)['quality']);
   const passes = /(\d+) passes/.exec(caps.state.qualities[String(engine)] ?? '')?.[1];
   return passes === undefined ? null : Number(passes);
+}
+
+// What a Video node says it runs: the engine and the passes it will really run. With references that is MiniMax H3
+// Ref2VA, which takes no engine setting; passes set by hand win over the engine's. Null when Studio offers no engine.
+export function clipEngine(caps: Capabilities, chosen: Params, referenced: boolean): string | null {
+  const spec = params('video', caps, false, chosen)['quality'];
+  const label = spec?.options.find((option) => option.value === paramValue(chosen, 'quality', spec))?.label;
+  const name = referenced ? 'MiniMax H3 Ref2VA' : label?.split(':')[0];
+  const own = Number(chosen['steps']);
+  const passes = Number.isInteger(own) && own > 0 ? own : engineSteps(caps, chosen, referenced);
+  return name === undefined ? null : passes === null ? name : `${name}: ${passes} passes`;
 }
 
 function ranges(type: NodeType, caps: Capabilities, chosen: Params): Record<string, RangeSpec> {

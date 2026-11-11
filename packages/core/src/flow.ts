@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { assetSchema, mediaAssetSchema } from './assets';
 import { idSchema, isoSchema } from './ids';
-import { entrySnapshotSchema } from './library';
+import { entrySnapshotSchema, librarySlots } from './library';
 import { looksSchema } from './looks';
 import { inputPort, nodeTypeIds } from './nodes';
 import { studioRequestSchema } from './studio';
@@ -132,8 +132,8 @@ export const flowSchema = z
       const { entry } = node;
       if (entry === undefined) continue;
       if (entry.kind !== node.type) fail(`node ${node.id} is a ${node.type} node holding a ${entry.kind}`);
-      else if (entry.kind === 'place' && (entry.voice !== undefined || entry.pictures.length > 1)) fail(`node ${node.id} holds a place with a voice or several pictures`);
-      else if (entry.pictures.length > 3) fail(`node ${node.id} holds more than three pictures`);
+      else if (Object.keys(entry.pictures).some((slot) => !(librarySlots[entry.kind] as readonly string[]).includes(slot))) fail(`node ${node.id} holds pictures a ${entry.kind} does not have`);
+      else if (entry.kind === 'place' && entry.voice !== undefined) fail(`node ${node.id} holds a place with a voice`);
     }
     const types = new Map(flow.nodes.map((node) => [node.id, node.type]));
     if (types.size !== flow.nodes.length) fail('node ids repeat');

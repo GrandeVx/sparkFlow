@@ -27,7 +27,7 @@ function fakeStudio() {
     },
     jobs: async () => [...jobs.values()].map(({ id, title, status }) => ({ id, title, status })),
     releaseMemory: async () => ({ ok: true }),
-    compose: async (body) => `composed for ${body.references}: ${String(body.fields['scene'])}`,
+    compose: async (body) => ({ ok: true, prompt: `composed for ${body.references}: ${String(body.fields['scene'])}` }),
     job: async (id) => jobs.get(id) ?? null,
     cancel: async (id) => {
       const job = jobs.get(id);
@@ -146,6 +146,19 @@ describe('runner: a run', () => {
     await seed([mara, node('v', 'video', { prompt: '{{edge:m-v-refs}} waves', params: { seed: 1 } })], [edge('m', 'v', 'refs')]);
     expect(await runnerOf().run(flowId, 'v')).toMatchObject({ status: 202 });
     expect(studio.sent[0]?.params).toMatchObject({ prompt: 'composed for 1: <Subject 1> waves', references: ['faces/m.png', 'fronts/m.png'] });
+  });
+
+  it('refuses the run and records nothing when Studio does not compose the prompt: 502 unreachable, 400 refused', async () => {
+    const mara = characterNode('m', 'Mara', ['faces/m.png']);
+    await seed([mara, node('v', 'video', { prompt: '{{edge:m-v-refs}} waves', params: { seed: 1 } })], [edge('m', 'v', 'refs')]);
+    const down = { ...studio.client, compose: () => Promise.reject(new TypeError('fetch failed')) };
+    expect(await runnerOf({ studio: down }).run(flowId, 'v')).toMatchObject({ status: 502 });
+    const refusing = { ...studio.client, compose: async () => ({ ok: false as const, status: 400, error: 'fields is an object' }) };
+    expect(await runnerOf({ studio: refusing }).run(flowId, 'v')).toMatchObject({ status: 400, body: { error: expect.stringContaining('fields is an object') } });
+    expect(studio.sent).toEqual([]);
+    const after = await nodeOf('v');
+    expectIdle(after);
+    expect(after?.generations).toEqual([]);
   });
 
   it("exports a Composition node's clips with the lengths Studio probed, in the node's order", async () => {

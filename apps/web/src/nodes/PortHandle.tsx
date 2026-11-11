@@ -23,8 +23,8 @@ function useRefused(nodeId: string, id: string, side: Side): boolean {
     if (fromSide === side) return true;
     const candidate =
       side === 'target'
-        ? { source: fromNode, target: nodeId, targetHandle: id }
-        : { source: nodeId, target: fromNode, targetHandle: fromHandle };
+        ? { source: fromNode, sourceHandle: fromHandle, target: nodeId, targetHandle: id }
+        : { source: nodeId, sourceHandle: id, target: fromNode, targetHandle: fromHandle };
     return !checkConnection(candidate, caps).ok;
   }, [from, caps, nodeId, id, side]);
 }
@@ -71,7 +71,9 @@ export function TextInputs({ nodeId, ports }: { nodeId: string; ports: readonly 
   ));
 }
 
-export function OutputPort({ nodeId, type }: { nodeId: string; type: PortType | null }) {
+// `handle`: a second output (a Character node's voice), one step below the first.
+export function OutputPort({ nodeId, type, handle = OUTPUT_HANDLE }: { nodeId: string; type: PortType | null; handle?: string }) {
   const label = type ? `Output: ${type}` : 'Output: choose a file first';
-  return <PortHandle nodeId={nodeId} id={OUTPUT_HANDLE} side="source" type={type} label={label} top={OUTPUT_TOP} />;
+  const top = OUTPUT_TOP + (handle === OUTPUT_HANDLE ? 0 : HANDLE_STEP);
+  return <PortHandle nodeId={nodeId} id={handle} side="source" type={type} label={label} top={top} />;
 }
