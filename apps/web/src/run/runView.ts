@@ -31,6 +31,8 @@ export function runView(
 ): RunView {
   const id = node.pendingJob?.jobId;
   if (id === undefined) return starting || node.submitting !== undefined ? { state: 'starting' } : { state: 'idle' };
+  // Studio's export is done; our server mixes its sound.
+  if (node.pendingJob?.mixing !== undefined) return { state: 'running', stage: 'mixing the audio', at: 0, of: 0, preview: null };
   const listed = jobs.find((one) => one.id === id);
   const polled = job?.id === id ? job : undefined;
   // The stream may be fresher than the last poll about a job that has just ended.

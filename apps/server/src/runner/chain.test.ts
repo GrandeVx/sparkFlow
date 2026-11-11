@@ -44,6 +44,7 @@ function fakeStudio() {
       put({ ...job, status: 'cancelled' });
       return { ok: true };
     },
+    upload: async (_file, name) => `uploads/${name}`,
     file: async () => ({ type: 'image/png', data: new ArrayBuffer(0) }),
     probe: async () => ({ width: 864, height: 480, duration: 5, sound: true }),
   };
@@ -63,7 +64,7 @@ let flowId = '';
 let stopped = new AbortController();
 
 const runnerOf = (signal = stopped.signal) =>
-  createRunner({ store: createFlowStore(dataDir), studio: studio.client, pollMs: 1, lookupForMs: 20, signal });
+  createRunner({ store: createFlowStore(dataDir), studio: studio.client, pollMs: 1, lookupForMs: 20, signal, mix: async (exported) => `@media/mix-of-${exported.slice(4, -4)}.mp4` });
 const flowNow = async () => {
   const flow = await store.get(flowId);
   if (flow === null) throw new Error('no flow');
@@ -145,7 +146,7 @@ describe('run from here', () => {
     expect((await nodeOf('d'))?.selected).toBe('job-3');
   });
 
-  it("runs a Composition node on its clip's and its song's fresh takes", async () => {
+  it("runs a Composition node on its clip's and its song's fresh takes, and mixes the song in", async () => {
     await seed(
       [node('v', 'video', { prompt: 'runs' }), node('m', 'music', { prompt: 'calm piano' }), node('c', 'composition')],
       [edge('v', 'c', 'clips'), edge('m', 'c', 'soundtrack')],
@@ -160,9 +161,11 @@ describe('run from here', () => {
     const exported = studio.sent().at(-1);
     expect(exported?.request).toEqual({
       kind: 'export',
-      params: { clips: [{ path: 'out/job-1.mp4', in: 0, out: 5, duration: 5 }], width: 1920, height: 1080, soundtrack: { take: 'job-2' } },
+      params: { clips: [{ path: 'out/job-1.mp4', in: 0, out: 5, duration: 5 }], width: 1920, height: 1080 },
+      mix: { clips: { db: 0, mute: false }, tracks: [{ path: 'out/job-2.wav', start: 0, in: 0, out: 5, db: 0, fadeIn: 0, fadeOut: 0 }] },
     });
     expect((await nodeOf('c'))?.selected).toBe(exported?.id);
+    expect((await nodeOf('c'))?.generations.at(-1)?.assets).toEqual([{ type: 'video', path: '@media/mix-of-job-3.mp4' }]);
   });
 
   it('runs each node of a diamond once, after both of its upstream nodes', async () => {

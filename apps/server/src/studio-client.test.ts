@@ -19,6 +19,16 @@ describe('studio client', () => {
     expect(await calls[0]?.json()).toEqual({ kind: 'scout', params: {}, title: 'Fox · sf-1' });
   });
 
+  it("never sends an export's mix, which our server makes, and uploads a file of ours as a form", async () => {
+    const { client, calls } = stub((req) => Response.json(req.url.endsWith('/api/upload') ? { path: 'uploads/1a2b3c.mp4' } : { id: 'job-1' }));
+    const mix = { clips: { db: 0, mute: true }, tracks: [] };
+    await client.submit({ kind: 'export', params: { width: 1920 }, mix }, 't');
+    expect(await calls[0]?.json()).toEqual({ kind: 'export', params: { width: 1920 }, title: 't' });
+    expect(await client.upload(new Blob(['mp4']), 'mix-abc.mp4')).toBe('uploads/1a2b3c.mp4');
+    const form = await calls[1]?.formData();
+    expect(form?.get('file')).toMatchObject({ name: 'mix-abc.mp4' });
+  });
+
   it('posts a voice or music take to its own route, with the params as the body', async () => {
     const { client, calls } = stub(() => Response.json({ id: '1110-120000-abcdef', kind: 'voice', status: 'queued' }));
     const request = { kind: 'voice', target: 'voice' as const, params: { text: 'Hi.', seed: 7 } };

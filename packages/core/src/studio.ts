@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { assetPathSchema } from './assets';
+import { mixSchema } from './mix';
 
 // Tolerant readers for Studio responses: we name the fields we use, unknown keys pass through.
 
@@ -99,8 +100,6 @@ export const studioMusicStateSchema = z.looseObject({
   engine: z.string(),
   engine_names: z.record(z.string(), z.string()),
   engines: z.record(z.string(), studioMusicEngineSchema),
-  // How loud a song laid under an export is, in dB (app/music.py); the Composition node's default music level.
-  music_db: z.number().optional().catch(undefined),
 });
 export type StudioMusicState = z.infer<typeof studioMusicStateSchema>;
 
@@ -175,11 +174,13 @@ export type Capabilities = z.infer<typeof capabilitiesSchema>;
 // app/music.py render()); Studio queues them as jobs of that kind. `llm`: the configured LLM provider, not Studio.
 export const requestTargets = ['voice', 'music', 'llm'] as const;
 
-// A request as we send it and record it.
+// A request as we send it and record it. `mix`: a Composition's sound, made by our server after Studio's export
+// (never sent to Studio).
 export const studioRequestSchema = z.object({
   kind: z.string().min(1),
   params: z.record(z.string(), z.json()),
   target: z.enum(requestTargets).optional(),
+  mix: mixSchema.optional(),
 });
 export type StudioRequest = z.infer<typeof studioRequestSchema>;
 

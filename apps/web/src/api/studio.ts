@@ -2,6 +2,7 @@ import {
   capabilitiesSchema,
   limiter,
   llmProviderViewSchema,
+  ownMediaName,
   studioDiscoverSchema,
   studioJobSchema,
   studioJobViewSchema,
@@ -105,7 +106,11 @@ export function useProbes(asked: readonly string[]): Record<string, StudioProbe>
   });
 }
 
-export const fileUrl = (path: string) => `/files/${path.split('/').map(encodeURIComponent).join('/')}`;
+// Where the page reads a file: Studio's under /files/, our server's own (a mixed Composition) under /app-api/media/.
+export function fileUrl(path: string): string {
+  const own = ownMediaName(path);
+  return own === null ? `/files/${path.split('/').map(encodeURIComponent).join('/')}` : `/app-api/media/${own}`;
+}
 
 // The last samples of GPU load, memory, temperature and power, one every 10 s; read again as often.
 export const useTelemetryHistory = () =>

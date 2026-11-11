@@ -50,7 +50,9 @@ function PortHandle({ nodeId, id, side, type, label, top }: Props) {
 }
 
 // Media inputs, stacked up from the bottom of the media section.
-export function MediaInputs({ nodeId, ports }: { nodeId: string; ports: readonly PortDef[] }) {
+// `height`: placed from the top of a section that tall at first and taller later (a Composition's timeline), so they
+// stay beside what they were beside.
+export function MediaInputs({ nodeId, ports, height }: { nodeId: string; ports: readonly PortDef[]; height?: number }) {
   return ports.map((port, index) => (
     <PortHandle
       key={port.id}
@@ -59,7 +61,7 @@ export function MediaInputs({ nodeId, ports }: { nodeId: string; ports: readonly
       side="target"
       type={port.type}
       label={port.label}
-      top={`calc(100% - ${MEDIA_INPUT_BOTTOM + (ports.length - 1 - index) * HANDLE_STEP}px)`}
+      top={height === undefined ? `calc(100% - ${MEDIA_INPUT_BOTTOM + (ports.length - 1 - index) * HANDLE_STEP}px)` : height - MEDIA_INPUT_BOTTOM - (ports.length - 1 - index) * HANDLE_STEP}
     />
   ));
 }

@@ -1,4 +1,4 @@
-import { clipSpan, shortestClip, type ClipEdit } from '@spark-flow/core';
+import { clipSpan, shortestClip, type ClipEdit, type TrackEdit } from '@spark-flow/core';
 
 // What a Composition node's timeline does with a drag or a key: move a clip, or trim its start (`in`) or end (`out`).
 export type Gesture = 'move' | 'in' | 'out';
@@ -32,7 +32,7 @@ export function moved(edits: readonly ClipEdit[], from: number, to: number): Cli
 
 // A clip's trim changed by `delta` seconds at its start or end, kept inside the clip and at least shortestClip
 // long; to the hundredth of a second, and `out` null when it is the clip's end.
-export function trimmed(edit: ClipEdit, duration: number, gesture: 'in' | 'out', delta: number): ClipEdit {
+export function trimmed<T extends ClipEdit>(edit: T, duration: number, gesture: 'in' | 'out', delta: number): T {
   const span = clipSpan(edit, duration);
   const round = (value: number) => Math.round(value * 100) / 100;
   if (gesture === 'in') return { ...edit, in: round(Math.max(0, Math.min(span.in + delta, span.out - shortestClip))) };
@@ -82,4 +82,26 @@ export function keyed(
   if (key.key !== 'ArrowLeft' && key.key !== 'ArrowRight') return null;
   const step = key.key === 'ArrowLeft' ? -1 : 1;
   return key.altKey ? dragged(edits, index, key.shiftKey ? 'in' : 'out', step * keyStep, durationOf) : moved(edits, index, index + step);
+}
+
+const round = (value: number) => Math.round(value * 100) / 100;
+
+// An audio track dragged `delta` seconds: moved along the timeline (not before its start), or trimmed at its start or
+// end (a sound whose length is not known yet is not trimmed). Its start moves with a trimmed start, so what still
+// plays stays where it was.
+export function trackDragged(track: TrackEdit, duration: number | undefined, gesture: Gesture, delta: number): TrackEdit {
+  if (gesture === 'move') return { ...track, start: round(Math.max(0, track.start + delta)) };
+  if (duration === undefined) return track;
+  if (gesture === 'out') return trimmed(track, duration, 'out', delta);
+  const before = clipSpan(track, duration).in;
+  const cut = trimmed(track, duration, 'in', Math.max(delta, -track.start));
+  return { ...cut, start: round(Math.max(0, track.start + cut.in - before)) };
+}
+
+// An audio track after a key: Left and Right move it; with Alt (Option) they trim its end, with Alt and Shift its
+// start. Null for a key the lane leaves alone.
+export function trackKeyed(track: TrackEdit, duration: number | undefined, key: { key: string; altKey: boolean; shiftKey: boolean }): TrackEdit | null {
+  if (key.key !== 'ArrowLeft' && key.key !== 'ArrowRight') return null;
+  const step = (key.key === 'ArrowLeft' ? -1 : 1) * keyStep;
+  return trackDragged(track, duration, key.altKey ? (key.shiftKey ? 'in' : 'out') : 'move', step);
 }

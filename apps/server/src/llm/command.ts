@@ -7,12 +7,11 @@ export type CommandRunner = (argv: readonly string[], timeoutMs: number, signal:
 
 // What a command prints is kept for our log, its last 16 KB.
 const keep = 16 * 1024;
-// A command gets a fixed environment and folder, never the server's (which holds its config).
-const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8' };
-
 // Settles when the command itself exits, not when everything holding its output does (a background child may keep
-// it open for long). A kill is SIGTERM, then SIGKILL `killAfterMs` later if it is still there.
-export function commandRunner(killAfterMs = 10_000): CommandRunner {
+// it open for long). A kill is SIGTERM, then SIGKILL `killAfterMs` later if it is still there. A command gets a fixed
+// environment and folder, never the server's (which holds its config): only `path` as its PATH.
+export function commandRunner(killAfterMs = 10_000, path = '/usr/sbin:/usr/bin:/sbin:/bin'): CommandRunner {
+  const env = { PATH: path, LANG: 'C.UTF-8' };
   return (argv, timeoutMs, signal) =>
     new Promise((resolve, reject) => {
       const [program, ...args] = argv;

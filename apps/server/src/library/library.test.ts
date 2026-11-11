@@ -31,6 +31,7 @@ function fakeStudio() {
       return { ok: true };
     },
     file: fail,
+    upload: fail,
     probe: fail,
     releaseMemory: fail,
     compose: fail,

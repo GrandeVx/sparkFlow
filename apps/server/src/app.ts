@@ -5,6 +5,7 @@ import { flowRoutes } from './flows/routes';
 import type { FlowStore } from './flows/store';
 import { requestGuard } from './guard';
 import { health } from './health';
+import { mediaFiles } from './media';
 import { libraryRoutes } from './library/routes';
 import type { EntryStore } from './library/store';
 import type { Workshop } from './library/workshop';
@@ -29,9 +30,11 @@ type AppOptions = {
   llmServices?: LlmServices;
   // The built web app, served for every path that is not the API's; none in dev, where Vite serves it.
   webDir?: string | undefined;
+  // Our own files (a mixed Composition), served at /app-api/media/<name>.
+  mediaDir?: string;
 };
 
-export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, webDir }: AppOptions): Hono {
+export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, webDir, mediaDir }: AppOptions): Hono {
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
@@ -42,6 +45,7 @@ export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flo
   }
   if (llm) app.route('/app-api/llm', llmRoutes(llm, llmServices));
   app.post('/app-api/memory/release', memoryRelease(studioUrl, fetchFn));
+  if (mediaDir !== undefined) app.get('/app-api/media/:name', mediaFiles(mediaDir));
 
   const forward = studioProxy(studioUrl, fetchFn);
   for (const route of studioRoutes) {

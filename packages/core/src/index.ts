@@ -13,6 +13,7 @@ export * from './llm';
 export * from './looks';
 export * from './machine';
 export * from './mentions';
+export * from './mix';
 export * from './nodes';
 export * from './options';
 export * from './references';

@@ -12,7 +12,6 @@ import {
   type ComposeBody,
   type Flow,
   type FlowNode,
-  type Capabilities,
   type Generation,
   type InputProblem,
   type PendingJob,
@@ -25,6 +24,8 @@ import type { FlowStore } from '../flows/store';
 import type { LlmClient } from '../llm/client';
 import { submitTimeout, type StudioClient } from '../studio-client';
 import { activeChain, createChains } from './chain';
+import type { Mixer } from './mix';
+import { ownPaths, withStudioPaths } from './own';
 import { ageMs, finished, generation, inFlight, knownStatuses, nodeIn, now, withNode } from './results';
 
 export type RunnerResult = {
@@ -68,6 +69,10 @@ type RunnerOptions = {
   studioBlocked?: () => Promise<string | null>;
   // What a flow is called in studioActivity's words: `The flow "Fox"` unless said otherwise (a library entry's).
   named?: (flow: Flow) => string;
+  // Makes a Composition's sound once its export is done (mix.ts). Absent: such a run ends in an error.
+  mix?: Mixer;
+  // Puts our own files (a mixed Composition) in Studio, by path (own.ts). Absent: they are sent as they are.
+  toStudio?: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>;
 };
 
 const fail = (status: ContentfulStatusCode, error: string, problems?: InputProblem[]): RunnerResult => ({
@@ -92,6 +97,8 @@ export function createRunner({
   signal,
   studioBlocked = async () => null,
   named = (flow) => `The flow "${flow.name}"`,
+  mix,
+  toStudio = async () => new Map(),
 }: RunnerOptions): Runner {
   // Job ids and submit tokens being followed, so each is followed once.
   const following = new Set<string>();
@@ -157,6 +164,7 @@ export function createRunner({
             : job === null
               ? null
               : finished(job.found, pending);
+        if (result !== null && result.status === 'ok' && pending.request.mix !== undefined) return mixAfter(flowId, nodeId, pending, result);
         if (result !== null) return record(flowId, nodeId, pending, result);
         if (ageMs(pending.submittedAt) > maxPendingMs) {
           await cancelQuietly(pending.jobId, `no result in ${maxPendingMs / 3_600_000} h`);
@@ -165,6 +173,50 @@ export function createRunner({
         }
       }
     });
+  }
+
+  // Mixes being made, by job id: aborting one stops its ffmpeg.
+  const mixes = new Map<string, AbortController>();
+
+  // An export with a mix is done in Studio: its path is written on the pendingJob, so a restart mixes it again rather
+  // than exporting again, then the mix is made. Its result, or why there is none, is the node's generation.
+  async function mixAfter(flowId: string, nodeId: string, pending: PendingJob, exported: Generation): Promise<void> {
+    const video = exported.assets.find((asset) => asset.type === 'video');
+    if (video === undefined || video.type !== 'video') {
+      return record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'error', [], "Studio's export left no video to mix"));
+    }
+    const mixing = { ...pending, mixing: video.path };
+    for (; signal?.aborted !== true; await sleep(pollMs)) {
+      try {
+        const saved = await setNode(flowId, nodeId, (node) => (node.pendingJob?.jobId === pending.jobId ? { ...node, pendingJob: mixing } : node));
+        if (nodeIn(saved, nodeId)?.pendingJob?.jobId !== pending.jobId) return;
+        return mixNow(flowId, nodeId, mixing);
+      } catch (error) {
+        console.error(`[runner] recording the export of job ${pending.jobId} failed, retrying:`, error);
+      }
+    }
+  }
+
+  // A server stopping leaves the pendingJob as it is: the next start makes the mix again.
+  async function mixNow(flowId: string, nodeId: string, pending: PendingJob): Promise<void> {
+    const { mixing: exported } = pending;
+    const { mix: wanted } = pending.request;
+    if (exported === undefined || wanted === undefined) return;
+    const controller = new AbortController();
+    mixes.set(pending.jobId, controller);
+    const made = mix === undefined
+      ? Promise.reject(new Error('No audio mixer is configured on the server'))
+      : mix(exported, wanted, signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]));
+    const ended = await made.then(
+      (path) => generation(pending.jobId, pending.request, 'ok', [{ type: 'video', path }]),
+      (error: unknown) => {
+        if (!controller.signal.aborted && signal?.aborted !== true) console.error(`[runner] mixing job ${pending.jobId} failed:`, error);
+        return controller.signal.aborted
+          ? generation(pending.jobId, pending.request, 'cancelled')
+          : generation(pending.jobId, pending.request, 'error', [], errorText(error));
+      },
+    ).finally(() => mixes.delete(pending.jobId));
+    if (signal?.aborted !== true) await record(flowId, nodeId, pending, ended);
   }
 
   // LLM requests being answered, by our job id, with their provider: aborting one cancels it.
@@ -202,8 +254,11 @@ export function createRunner({
     });
   }
 
-  const resume = (flowId: string, nodeId: string, pending: PendingJob) =>
-    pending.request.target === 'llm' ? ask(flowId, nodeId, pending, true) : track(flowId, nodeId, pending);
+  const resume = (flowId: string, nodeId: string, pending: PendingJob) => {
+    if (pending.mixing !== undefined) once(pending.jobId, () => mixNow(flowId, nodeId, pending));
+    else if (pending.request.target === 'llm') ask(flowId, nodeId, pending, true);
+    else track(flowId, nodeId, pending);
+  };
 
   // Turns the marker into a pendingJob for `jobId`; cancels the job if the node is gone or the write fails.
   async function adopt(flowId: string, nodeId: string, marker: Submitting, jobId: string): Promise<'ok' | 'gone' | 'failed'> {
@@ -259,23 +314,24 @@ export function createRunner({
     });
   }
 
-  // A Composition node: Studio's export needs each clip's length and refuses a clip without sound, so each clip is
-  // probed first, four at a time (each within the probe's short timeout: the node is not marked as running yet). One
-  // Studio cannot read carries Studio's reason, which the adapter reports.
+  // A Composition node: Studio's export needs each clip's length and refuses a clip without sound, and the mix needs
+  // each sound's length, so each is probed first, four at a time (each within the probe's short timeout: the node is
+  // not marked as running yet), our own files as their copies in Studio (`copies`). One Studio cannot read carries
+  // Studio's reason, which the adapter reports.
   const probing = limiter(4);
-  async function buildComposition(flow: Flow, node: FlowNode, caps: Capabilities) {
+  async function buildComposition(flow: Flow, node: FlowNode, copies: ReadonlyMap<string, string>) {
     const { edges } = resolveInputs(flow, node.id);
-    const paths = [...new Set(edges.flatMap((edge) => (edge.port === 'clips' ? edge.assets : [])).flatMap((asset) => (asset.type === 'video' ? [asset.path] : [])))];
+    const paths = [...new Set(edges.flatMap((edge) => edge.assets).flatMap((asset) => (asset.type === 'text' ? [] : [asset.path])))];
     const probes = await Promise.all(
       paths.map(async (path) => {
-        const probe = await probing(() => studio.probe(path)).catch((error: unknown) => {
+        const probe = await probing(() => studio.probe(copies.get(path) ?? path)).catch((error: unknown) => {
           console.error(`[runner] probing ${path} failed:`, error);
           return error instanceof Error ? error : new Error(String(error));
         });
         return [path, probe] as const;
       }),
     );
-    return buildCompositionRequest(node, edges, Object.fromEntries(probes), caps);
+    return buildCompositionRequest(node, edges, Object.fromEntries(probes));
   }
 
   // A Video node with Character or Place references: once the request is valid, Studio writes its prompt. Studio's
@@ -347,12 +403,19 @@ export function createRunner({
     // A run without a seed of its own gets a fresh one, so each run is a new take.
     const own = node.params['seed'];
     const seeded = own === undefined || own === '' ? { ...node, params: { ...node.params, seed: seed() } } : node;
-    const built =
+    // Our own files go to Studio first: the request names their copies there.
+    const copies = await toStudio(ownPaths(resolveInputs(flow, nodeId).edges)).catch((error: unknown) => {
+      console.error('[runner] uploading our own files to Studio failed:', error);
+      return new Error(`Our own file could not be sent to Studio: ${errorText(error)}`);
+    });
+    if (copies instanceof Error) return fail(502, copies.message);
+    const made =
       node.type === 'composition'
-        ? await buildComposition(flow, node, caps)
+        ? await buildComposition(flow, node, copies)
         : await composed(buildRequest(seeded, inputs, caps), composeBody(flow, nodeId, caps));
-    if ('status' in built) return built;
-    if (!built.ok) return fail(400, built.errors.join('; '));
+    if ('status' in made) return made;
+    if (!made.ok) return fail(400, made.errors.join('; '));
+    const built = { ...made, request: withStudioPaths(made.request, copies) };
     // Checked last, so as little time as possible passes before the claim.
     const blocked = await studioBlocked();
     if (blocked !== null) return fail(409, blocked);
@@ -406,6 +469,12 @@ export function createRunner({
       const asked = asking.get(pending.jobId);
       if (asked === undefined) await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'cancelled'));
       else asked.controller.abort();
+      return { status: 202, body: { job: pending.jobId } };
+    }
+    if (pending.mixing !== undefined) {
+      const mixing = mixes.get(pending.jobId);
+      if (mixing === undefined) await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'cancelled'));
+      else mixing.abort();
       return { status: 202, body: { job: pending.jobId } };
     }
     // Whatever happened to the tracker, one now follows the job to its end.
@@ -465,6 +534,10 @@ export function createRunner({
             asking.get(node.pendingJob.jobId)?.controller.abort();
             continue;
           }
+          if (node.pendingJob?.mixing !== undefined) {
+            mixes.get(node.pendingJob.jobId)?.abort();
+            continue;
+          }
           const jobId =
             node.pendingJob?.jobId ?? (title === undefined ? undefined : (await studio.jobs()).find((job) => job.title === title)?.id);
           if (jobId !== undefined) await cancelQuietly(jobId, 'its node was removed');
@@ -483,7 +556,9 @@ export function createRunner({
     async studioActivity() {
       for (const { id } of await store.list()) {
         const flow = await store.get(id);
-        const studioRun = flow?.nodes.some((node) => node.submitting !== undefined || (node.pendingJob !== undefined && node.pendingJob.request.target !== 'llm'));
+        const studioRun = flow?.nodes.some(
+          (node) => node.submitting !== undefined || (node.pendingJob !== undefined && node.pendingJob.request.target !== 'llm' && node.pendingJob.mixing === undefined),
+        );
         if (flow && (studioRun || flow.chain?.status === 'running')) {
           return `${named(flow)} has ${studioRun ? 'a run in Studio' : 'a "Run from here" in progress'}`;
         }

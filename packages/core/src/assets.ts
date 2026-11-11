@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Relative to Studio's data folder, served at `/files/<path>`. Studio checks them again (app/server.py `inside()`).
+// Relative to Studio's data folder, served at `/files/<path>` (or one of our own files, see ownMediaName). Studio checks them again (app/server.py `inside()`).
 export const assetPathSchema = z
   .string()
   .min(1)
@@ -8,6 +8,18 @@ export const assetPathSchema = z
     (path) => !path.startsWith('/') && !/[\\\0]/.test(path) && !path.split('/').includes('..'),
     "a path inside Studio's data folder",
   );
+
+// A file our own server made (a Composition with its audio mixed), kept in `<DATA_DIR>/media` and served at
+// `/app-api/media/<name>`: its path is `@media/<name>`, which no path of Studio's starts with. Studio never gets one: the
+// runner uploads the file to Studio first and sends the path Studio gives (apps/server runner/media.ts).
+const ownPrefix = '@media/';
+export const ownMediaNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}\.mp4$/);
+export const ownMediaPath = (name: string) => `${ownPrefix}${name}`;
+// The name of an own file, or null for a path in Studio's data folder.
+export function ownMediaName(path: string): string | null {
+  const name = path.startsWith(ownPrefix) ? path.slice(ownPrefix.length) : null;
+  return name !== null && ownMediaNameSchema.safeParse(name).success ? name : null;
+}
 
 // `consent`: a voice clip whose speaker's consent to clone it was given in the library (a Character node's voice).
 export const mediaAssetSchema = z.object({ type: z.enum(['image', 'video', 'audio']), path: assetPathSchema, consent: z.literal(true).optional() });

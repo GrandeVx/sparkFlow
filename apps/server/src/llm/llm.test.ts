@@ -42,6 +42,7 @@ const studioDown: StudioClient = {
   jobs: () => Promise.reject(new TypeError('fetch failed')),
   job: () => Promise.reject(new TypeError('fetch failed')),
   cancel: () => Promise.reject(new TypeError('fetch failed')),
+  upload: async (_file, name) => `uploads/${name}`,
   file: async (file) => ({ type: 'image/png', data: new TextEncoder().encode(`png:${file}`).buffer }),
   probe: () => Promise.reject(new TypeError('fetch failed')),
   releaseMemory: () => Promise.reject(new TypeError('fetch failed')),

@@ -1,4 +1,4 @@
-import type { Flow, FlowNode, StudioRequest } from '@spark-flow/core';
+import type { Flow, FlowNode, Mix, StudioRequest } from '@spark-flow/core';
 import { caps, characterNode, edge, flow as makeFlow, node, pictureNode } from '@spark-flow/core/fixtures';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFlowStore, type FlowStore } from '../flows/store';
 import type { JobState, StudioClient } from '../studio-client';
+import type { Mixer } from './mix';
 import { createRunner } from './runner';
 
 type FakeJob = JobState & { title: string };
@@ -36,6 +37,7 @@ function fakeStudio() {
       return { ok: true };
     },
     file: async (path) => ({ type: 'image/png', data: new TextEncoder().encode(`png:${path}`).buffer }),
+    upload: async (_file, name) => `uploads/${name}`,
     // A clip named "silent" has no sound; one named "broken" is not media.
     probe: async (path) => {
       if (path.includes('broken')) throw new Error('the file is not readable media');
@@ -446,5 +448,89 @@ describe('runner: ending', () => {
     await runnerOf({ studio: invalid, maxPendingMs: 30, token: () => 'tok2' }).run(flowId, 'i');
     await vi.waitFor(async () => expect((await nodeOf())?.generations[1]?.error).toMatch(/^No result from Studio/));
     expect((await nodeOf())?.pendingJob).toBeUndefined();
+  });
+});
+
+describe('runner: a Composition with audio tracks', () => {
+  const clip = node('a', 'upload', { name: 'Clip a', asset: { type: 'video', path: 'uploads/a.mp4' } });
+  const voice = node('s', 'upload', { name: 'Voice', asset: { type: 'audio', path: 'voice/s.wav' } });
+  const mixed = { clips: { db: 0, mute: false }, tracks: [{ path: 'voice/s.wav', start: 0, in: 0, out: 5.2, db: 0, fadeIn: 0, fadeOut: 0 }] };
+  // A mixer that holds each mix until it is let go, or stopped, and says what it was asked.
+  function fakeMixer() {
+    const asked: { exported: string; mix: Mix }[] = [];
+    let finish: (result: string | Error) => void = () => undefined;
+    const mix: Mixer = (exported, wanted, signal) =>
+      new Promise((resolve, reject) => {
+        asked.push({ exported, mix: wanted });
+        finish = (result) => (result instanceof Error ? reject(result) : resolve(result));
+        signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true });
+      });
+    return { mix, asked, finish: (result: string | Error) => finish(result) };
+  }
+  const exportDone = () => done('job-1', ['exports/job-1.mp4']);
+
+  beforeEach(() => seed([clip, voice, node('c', 'composition')], [edge('a', 'c', 'clips'), edge('s', 'c', 'soundtrack')]));
+
+  it('exports in Studio without the mix, then mixes, and records the mixed file; the node runs until both end', async () => {
+    const mixer = fakeMixer();
+    expect(await runnerOf({ mix: mixer.mix }).run(flowId, 'c')).toMatchObject({ status: 202 });
+    expect(studio.sent[0]).toMatchObject({ kind: 'export', mix: mixed });
+    exportDone();
+    await vi.waitFor(() => expect(mixer.asked).toEqual([{ exported: 'exports/job-1.mp4', mix: mixed }]));
+    expect((await nodeOf('c'))?.pendingJob).toMatchObject({ jobId: 'job-1', mixing: 'exports/job-1.mp4' });
+    expect((await nodeOf('c'))?.generations).toEqual([]);
+    mixer.finish('@media/mix-abc.mp4');
+    await vi.waitFor(async () => expectIdle(await nodeOf('c')));
+    expect((await nodeOf('c'))?.generations).toEqual([
+      expect.objectContaining({ id: 'job-1', status: 'ok', assets: [{ type: 'video', path: '@media/mix-abc.mp4' }] }),
+    ]);
+  });
+
+  it("records a failed mix as an error with the mixer's reason, and a cancelled one as cancelled", async () => {
+    const mixer = fakeMixer();
+    const runner = runnerOf({ mix: mixer.mix });
+    await runner.run(flowId, 'c');
+    exportDone();
+    await vi.waitFor(() => expect(mixer.asked).toHaveLength(1));
+    mixer.finish(new Error('The audio mix failed: Invalid data found when processing input'));
+    await vi.waitFor(async () => expect((await nodeOf('c'))?.generations[0]).toMatchObject({ status: 'error', error: 'The audio mix failed: Invalid data found when processing input' }));
+
+    await runner.run(flowId, 'c');
+    done('job-2', ['exports/job-2.mp4']);
+    await vi.waitFor(() => expect(mixer.asked).toHaveLength(2));
+    expect(await runner.cancel(flowId, 'c')).toEqual({ status: 202, body: { job: 'job-2' } });
+    await vi.waitFor(async () => expect((await nodeOf('c'))?.generations[1]?.status).toBe('cancelled'));
+    expectIdle(await nodeOf('c'));
+  });
+
+  it('mixes again from the finished export, not exporting again, after a restart of our server during the mix', async () => {
+    const first = fakeMixer();
+    const before = new AbortController();
+    await runnerOf({ mix: first.mix, signal: before.signal }).run(flowId, 'c');
+    exportDone();
+    await vi.waitFor(() => expect(first.asked).toHaveLength(1));
+    // Our server stops: the mix is cut short and nothing is recorded.
+    before.abort();
+    await sleep(10);
+    expect((await nodeOf('c'))?.pendingJob?.mixing).toBe('exports/job-1.mp4');
+    // Studio forgets its jobs too: it is not asked again.
+    studio.restart();
+    const second = fakeMixer();
+    await runnerOf({ mix: second.mix }).reattach();
+    await vi.waitFor(() => expect(second.asked).toEqual([{ exported: 'exports/job-1.mp4', mix: mixed }]));
+    second.finish('@media/mix-def.mp4');
+    await vi.waitFor(async () => expect((await nodeOf('c'))?.generations[0]?.assets).toEqual([{ type: 'video', path: '@media/mix-def.mp4' }]));
+    expect(studio.sent).toHaveLength(1);
+  });
+
+  it('sends Studio its own copy of a mixed file, and probes that copy', async () => {
+    const mixedClip = node('m', 'upload', { name: 'Mixed', asset: { type: 'video', path: '@media/mix-abc.mp4' } });
+    await seed([mixedClip, node('c', 'composition'), node('u', 'upscale')], [edge('m', 'c', 'clips'), edge('m', 'u', 'video')]);
+    const toStudio = async (paths: readonly string[]) => new Map(paths.map((path) => [path, `uploads/copy-of-${path.slice(7)}`]));
+    const runner = runnerOf({ toStudio });
+    expect(await runner.run(flowId, 'c')).toMatchObject({ status: 202 });
+    expect(studio.sent[0]?.params['clips']).toEqual([{ path: 'uploads/copy-of-mix-abc.mp4', in: 0, out: 5.2, duration: 5.2 }]);
+    expect(await runner.run(flowId, 'u')).toMatchObject({ status: 202 });
+    expect(studio.sent[1]?.params['video']).toBe('uploads/copy-of-mix-abc.mp4');
   });
 });

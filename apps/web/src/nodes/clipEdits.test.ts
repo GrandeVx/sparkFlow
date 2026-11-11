@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dragged, dropIndex, formatTime, keyed, moved, rulerTicks, trimmed } from './clipEdits';
+import { audioTrack } from '@spark-flow/core';
+import { dragged, dropIndex, formatTime, keyed, moved, rulerTicks, trackDragged, trackKeyed, trimmed } from './clipEdits';
 
 const a = { node: 'a', in: 0, out: null };
 const b = { node: 'b', in: 1, out: 3 };
@@ -51,5 +52,21 @@ describe('composition timeline', () => {
     expect(dragged([a, b, c], 0, 'move', 3.6, durationOf).map((one) => one.node)).toEqual(['b', 'a', 'c']);
     expect(dragged([a, b, c], 0, 'out', -1.25, durationOf)[0]).toEqual({ ...a, out: 3.75 });
     expect(dragged([a, b, c], 1, 'in', -2, durationOf)[1]).toEqual({ ...b, in: 0 });
+  });
+
+  it('moves an audio track along the timeline, and trims it with what still plays kept in place', () => {
+    const track = { ...audioTrack({}, 's'), start: 2, in: 1 };
+    expect(trackDragged(track, 6, 'move', 1.234)).toMatchObject({ start: 3.23, in: 1 });
+    expect(trackDragged(track, 6, 'move', -5)).toMatchObject({ start: 0 });
+    // Its start trimmed 0.5 s later: it starts 0.5 s later on the timeline.
+    expect(trackDragged(track, 6, 'in', 0.5)).toMatchObject({ start: 2.5, in: 1.5 });
+    // Trimmed earlier: no further than the sound's own start.
+    expect(trackDragged(track, 6, 'in', -3)).toMatchObject({ start: 1, in: 0 });
+    expect(trackDragged({ ...track, start: 0.25 }, 6, 'in', -3)).toMatchObject({ start: 0, in: 0.75 });
+    expect(trackDragged(track, 6, 'out', -2)).toMatchObject({ out: 4 });
+    expect(trackDragged(track, undefined, 'out', -2)).toBe(track);
+    expect(trackKeyed(track, 6, { key: 'ArrowRight', altKey: false, shiftKey: false })).toMatchObject({ start: 2.1 });
+    expect(trackKeyed(track, 6, { key: 'ArrowLeft', altKey: true, shiftKey: false })).toMatchObject({ out: 5.9 });
+    expect(trackKeyed(track, 6, { key: 'Enter', altKey: false, shiftKey: false })).toBeNull();
   });
 });

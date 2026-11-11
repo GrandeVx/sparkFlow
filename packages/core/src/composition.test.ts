@@ -1,24 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { buildCompositionRequest } from './adapters';
-import { clipSpan, exportSizes, timeline, withClipsOf, withTimeline } from './composition';
-import { caps, edge, flow, node, okGeneration } from './fixtures';
+import { audioTrack, clipSpan, exportSizes, timeline, withAudioTrack, withClipsOf, withTimeline } from './composition';
+import { edge, flow, node, okGeneration } from './fixtures';
 import type { Edge, FlowNode } from './flow';
 import { resolveInputs } from './inputs';
-import { nodeOptions } from './options';
 import { inputsHash } from './stale';
-import { capabilitiesSchema, type StudioProbe } from './studio';
+import type { StudioProbe } from './studio';
 
 const clip = (id: string) => node(id, 'upload', { asset: { type: 'video', path: `uploads/${id}.mp4` } });
 const song = node('m', 'music', { generations: [{ ...okGeneration('1111-001649-5537ee', [{ type: 'audio', path: 'music/1111-001649-5537ee.wav' }]), request: { kind: 'music', target: 'music', params: {} } }] });
 const speech = node('s', 'upload', { asset: { type: 'audio', path: 'uploads/speech.wav' } });
 const probe = (duration: number | null, extra: Partial<StudioProbe> = {}): StudioProbe => ({ width: 864, height: 480, duration, sound: true, ...extra });
-const probes = { 'uploads/a.mp4': probe(5.2), 'uploads/b.mp4': probe(8, { width: 1728, height: 960 }) };
+const sound = (duration: number): StudioProbe => ({ width: null, height: null, duration, sound: true });
+const probes = { 'uploads/a.mp4': probe(5.2), 'uploads/b.mp4': probe(8, { width: 1728, height: 960 }), 'music/1111-001649-5537ee.wav': sound(30), 'uploads/speech.wav': sound(4) };
 
 // A Composition node `c` with clips a and b connected in that edge order, and what else is given.
 function build(params: FlowNode['params'] = {}, extra: { nodes?: FlowNode[]; edges?: Edge[]; probes?: Record<string, StudioProbe | Error | undefined> } = {}) {
   const nodes = [clip('a'), clip('b'), song, speech, node('c', 'composition', { params }), ...(extra.nodes ?? [])];
   const edges = extra.edges ?? [edge('a', 'c', 'clips'), edge('b', 'c', 'clips')];
-  return buildCompositionRequest(nodes[4] as FlowNode, resolveInputs(flow(nodes, edges), 'c').edges, extra.probes ?? probes, caps);
+  return buildCompositionRequest(nodes[4] as FlowNode, resolveInputs(flow(nodes, edges), 'c').edges, extra.probes ?? probes);
 }
 const errorsOf = (built: ReturnType<typeof build>) => (built.ok ? [] : built.errors);
 
@@ -93,23 +93,36 @@ describe('composition adapter', () => {
     expect(vertical.ok && [vertical.request.params['width'], vertical.request.params['height']]).toEqual([1080, 1920]);
   });
 
-  it("lays a Music node's take under the export, at the music level where the node sets one", () => {
-    const edges = [edge('a', 'c', 'clips'), edge('m', 'c', 'soundtrack')];
-    const plain = build({}, { edges });
-    expect(plain.ok && plain.request.params['soundtrack']).toEqual({ take: '1111-001649-5537ee' });
-    const quiet = build({ music_db: -18 }, { edges });
-    expect(quiet.ok && quiet.request.params['soundtrack']).toEqual({ take: '1111-001649-5537ee', music_db: -18 });
-    expect(errorsOf(build({ music_db: 3 }, { edges }))).toEqual(['music_db is a number from -30 to 0']);
+  it('mixes every audio track, placed, trimmed and at its level, with the clips\' sound, and leaves muted ones out', () => {
+    const edges = [edge('a', 'c', 'clips'), edge('m', 'c', 'soundtrack'), edge('s', 'c', 'soundtrack')];
+    const params = withAudioTrack(withAudioTrack({ clip_db: -6 }, { ...audioTrack({}, 's'), start: 2, in: 0.5, db: -3, fadeOut: 1 }), { ...audioTrack({}, 'm'), out: 12, db: -12 });
+    const built = build(params, { edges });
+    expect(built.ok && built.request.mix).toEqual({
+      clips: { db: -6, mute: false },
+      tracks: [
+        { path: 'music/1111-001649-5537ee.wav', start: 0, in: 0, out: 12, db: -12, fadeIn: 0, fadeOut: 0 },
+        { path: 'uploads/speech.wav', start: 2, in: 0.5, out: 4, db: -3, fadeIn: 0, fadeOut: 1 },
+      ],
+    });
+    const muted = build(withAudioTrack({ clip_mute: true }, { ...audioTrack({}, 'm'), mute: true }), { edges: edges.slice(0, 2) });
+    expect(muted.ok && muted.request.mix).toEqual({ clips: { db: 0, mute: true }, tracks: [] });
+    // No track and the clips' sound as it is: Studio's export alone, as before.
+    const plain = build({}, { edges: [edge('a', 'c', 'clips')] });
+    expect(plain.ok && 'mix' in plain.request).toBe(false);
+    expect(errorsOf(build({}, { edges, probes: { ...probes, 'uploads/speech.wav': new Error('not media') } }))).toEqual(["Studio could not read s's sound: not media"]);
   });
 
-  it('refuses no clips, a clip of unknown length, a clip without sound, and a soundtrack that is not a song', () => {
+  it('reads a stored track leniently: a broken one is the default track', () => {
+    expect(audioTrack({ 'track:s': 'not json' }, 's')).toEqual({ node: 's', start: 0, in: 0, out: null, db: 0, mute: false, fadeIn: 0, fadeOut: 0 });
+    expect(audioTrack({ 'track:s': '{"start":3,"db":40}' }, 's')).toMatchObject({ start: 3, db: 0 });
+    expect(withClipsOf({ 'track:s': '{}', 'track:gone': '{}' }, new Set(['s']))).toEqual({ 'track:s': '{}' });
+  });
+
+  it('refuses no clips, a clip of unknown length and a clip without sound', () => {
     expect(errorsOf(build({}, { edges: [] }))).toEqual(['Connect at least one video clip']);
     expect(errorsOf(build({}, { probes: { 'uploads/a.mp4': probe(null), 'uploads/b.mp4': probe(8, { sound: false }) } }))).toEqual([
       "Studio could not read the length of a's clip",
       "b's clip has no sound, and Studio's export needs clips with sound",
-    ]);
-    expect(errorsOf(build({}, { edges: [edge('a', 'c', 'clips'), edge('s', 'c', 'soundtrack')] }))).toEqual([
-      "Only a Music node's take can be used as the soundtrack for now",
     ]);
   });
 
@@ -123,34 +136,37 @@ describe('composition adapter', () => {
       "a's clip is shorter than one frame",
     ]);
   });
-
-  it("offers Studio's music level as the default", () => {
-    expect(nodeOptions('composition', caps).ranges['music_db']).toEqual({ min: -30, max: 0, default: null, integer: false });
-    const withLevel = capabilitiesSchema.parse({ ...caps, music: { ...caps.music, music_db: -10 } });
-    expect(nodeOptions('composition', withLevel).ranges['music_db']?.default).toBe(-10);
-  });
 });
 
 describe('composition staleness', () => {
   const clips = [clip('a'), clip('b')];
   const hash = (params: FlowNode['params'], edges = [edge('a', 'c', 'clips'), edge('b', 'c', 'clips'), edge('m', 'c', 'soundtrack')], nodes = [...clips, song]) =>
     inputsHash(flow([...nodes, node('c', 'composition', { params })], edges), 'c');
-  const base = { order: 'a,b', 'out:a': 3, music_db: -12 };
+  const base = withAudioTrack({ order: 'a,b', 'out:a': 3 }, { ...audioTrack({}, 'm'), db: -12 });
 
   it('does not change when the export would be the same', () => {
     // The edges made again in the other order, with the order stored.
     expect(hash(base, [edge('b', 'c', 'clips'), edge('m', 'c', 'soundtrack'), edge('a', 'c', 'clips')])).toBe(hash(base));
     // A disconnected clip's leftover trim, and its place in the order.
     expect(hash({ ...base, order: 'a,gone,b', 'in:gone': 2 })).toBe(hash(base));
-    // The default size written out, and a level without a song to apply it to.
+    // The default size written out, and the track of a node no longer connected.
     expect(hash({ ...base, size: '1920x1080' })).toBe(hash(base));
     const silent = [edge('a', 'c', 'clips'), edge('b', 'c', 'clips')];
-    expect(hash({ ...base, music_db: -3 }, silent)).toBe(hash(base, silent));
+    expect(hash(withAudioTrack(base, { ...audioTrack({}, 'm'), db: -3 }), silent)).toBe(hash(base, silent));
   });
 
-  it('changes with a trim, the order, the size, the level and a new upstream take', () => {
-    const changed = [{ ...base, 'out:a': 2 }, { ...base, order: 'b,a' }, { ...base, size: '1280x720' }, { ...base, music_db: -20 }].map((params) => hash(params));
-    expect(new Set([hash(base), ...changed]).size).toBe(5);
+  it("changes with a trim, the order, the size, a track's place or level, the clips' sound and a new upstream take", () => {
+    const track = audioTrack(base, 'm');
+    const changed = [
+      { ...base, 'out:a': 2 },
+      { ...base, order: 'b,a' },
+      { ...base, size: '1280x720' },
+      withAudioTrack(base, { ...track, db: -20 }),
+      withAudioTrack(base, { ...track, start: 1 }),
+      withAudioTrack(base, { ...track, mute: true }),
+      { ...base, clip_mute: true },
+    ].map((params) => hash(params));
+    expect(new Set([hash(base), ...changed]).size).toBe(8);
     const newTake = node('m', 'music', { generations: [...song.generations, { ...okGeneration('1111-002000-aaaaaa', [{ type: 'audio', path: 'music/1111-002000-aaaaaa.wav' }]), request: { kind: 'music', target: 'music', params: {} } }] });
     expect(hash(base, undefined, [...clips, newTake])).not.toBe(hash(base));
     const newClip = [clip('a'), node('b', 'upload', { asset: { type: 'video', path: 'uploads/b2.mp4' } })];

@@ -64,11 +64,12 @@ export const nodeTypes = {
   },
   // Required: an Upscale node without a video does not run (adapters/upscale.ts).
   upscale: { inputs: [{ id: 'video', label: 'Video', type: 'video' }], outputs: ['video'] },
-  // The clips in the order and with the trims the node keeps (composition.ts); the soundtrack is a Music node's take.
+  // The clips in the order and with the trims the node keeps, and the audio tracks mixed under them (composition.ts).
+  // The audio port's id is the one it had when it took one song.
   composition: {
     inputs: [
       { id: 'clips', label: 'Clips', type: 'video', multi: true },
-      { id: 'soundtrack', label: 'Soundtrack', type: 'audio' },
+      { id: 'soundtrack', label: 'Audio', type: 'audio', multi: true },
     ],
     outputs: ['video'],
   },

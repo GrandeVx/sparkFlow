@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import { characterSchema, placeSchema } from '@spark-flow/core';
+import { mkdirSync } from 'node:fs';
 import type { Server } from 'node:http';
 import path from 'node:path';
 import { createApp } from './app';
@@ -8,8 +9,10 @@ import { createFlowStore } from './flows/store';
 import { createEntryStore } from './library/store';
 import { createWorkshop, entryNamed } from './library/workshop';
 import { llmClient, loadProviders } from './llm/client';
-import { runCommand } from './llm/command';
+import { commandRunner, runCommand } from './llm/command';
 import { llmServices } from './llm/service';
+import { createMixer } from './runner/mix';
+import { ownUploader } from './runner/own';
 import { createRunner } from './runner/runner';
 import { studioClient } from './studio-client';
 
@@ -27,7 +30,12 @@ function start() {
   const llm = llmClient(loadProviders(config.llmProvidersFile), fetch, studio.file);
   // The runner gives Studio no work while an LLM loads; the services ask the runner what it has in Studio.
   const studioBlocked = () => services.loading();
-  const runner = createRunner({ store, studio, llm, signal: shutdown.signal, studioBlocked });
+  // A Composition's mix runs ffmpeg and ffprobe from the server's own PATH, into <DATA_DIR>/media.
+  const mediaDir = path.join(config.dataDir, 'media');
+  mkdirSync(mediaDir, { recursive: true });
+  const mix = createMixer({ studioUrl: config.studioUrl, fetch, mediaDir, run: commandRunner(10_000, process.env['PATH']) });
+  const toStudio = ownUploader(studio.upload, mediaDir);
+  const runner = createRunner({ store, studio, llm, signal: shutdown.signal, studioBlocked, mix, toStudio });
   // The library's pictures: their own flows (one per entry, under <DATA_DIR>/library) and runner, sharing the store
   // and so its locks.
   const pictures = createFlowStore(path.join(config.dataDir, 'library'));
@@ -43,7 +51,7 @@ function start() {
     studioActivity: async () => (await runner.studioActivity()) ?? (await pictureRunner.studioActivity()),
   };
   const services = llmServices({ providers: llm.providers, reachable: llm.reachable, studio, runs, run: runCommand });
-  const app = createApp({ ...config, flows: { store, runner }, library, llm, llmServices: services });
+  const app = createApp({ ...config, flows: { store, runner }, library, llm, llmServices: services, mediaDir });
   return { config, app, runners: [runner, pictureRunner] };
 }
 

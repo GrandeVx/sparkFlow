@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { assetSchema, mediaAssetSchema } from './assets';
+import { assetPathSchema, assetSchema, mediaAssetSchema } from './assets';
 import { idSchema, isoSchema } from './ids';
 import { entrySnapshotSchema, librarySlots } from './library';
 import { looksSchema } from './looks';
@@ -32,6 +32,8 @@ export const pendingJobSchema = z.object({
   inputsHash: z.string().optional(),
   // The chain that started it, when one did.
   chain: idSchema.optional(),
+  // A request with a `mix` whose Studio job is done: the export's path, whose sound our server is mixing.
+  mixing: assetPathSchema.optional(),
 });
 export type PendingJob = z.infer<typeof pendingJobSchema>;
 

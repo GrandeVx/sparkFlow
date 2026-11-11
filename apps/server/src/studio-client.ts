@@ -1,4 +1,5 @@
 import {
+  assetPathSchema,
   capabilitiesSchema,
   studioActionsSchema,
   studioEditStateSchema,
@@ -34,6 +35,8 @@ export type StudioClient = {
   cancel(id: string): Promise<{ ok: true } | Refused>;
   // A file under `/files/`, e.g. a picture an LLM node is shown.
   file(path: string): Promise<{ type: string; data: ArrayBuffer }>;
+  // Puts a file in Studio's uploads (`POST /api/upload`, as the page does); resolves with its path there.
+  upload(file: Blob, name: string): Promise<string>;
   // What ffprobe says of a file under Studio's data folder. Throws Studio's reason when it cannot read it as media, or
   // that Studio is unreachable or slow, in words a node can show.
   probe(path: string): Promise<StudioProbe>;
@@ -130,6 +133,13 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
       const res = await call(`/files/${path.split('/').map(encodeURIComponent).join('/')}`);
       if (!res.ok) throw new Error(`Studio answered ${res.status} for /files/${path}`);
       return { type: res.headers.get('content-type') ?? 'application/octet-stream', data: await res.arrayBuffer() };
+    },
+    async upload(file, name) {
+      const body = new FormData();
+      body.append('file', file, name);
+      const res = await call('/api/upload', { method: 'POST', body }, submitTimeout);
+      if (!res.ok) throw new Error(`Studio did not take the upload: ${(await refused(res)).error}`);
+      return z.looseObject({ path: assetPathSchema }).parse(await res.json()).path;
     },
     async probe(path) {
       const res = await call(`/api/probe?path=${encodeURIComponent(path)}`, {}, probeTimeout).catch((error: unknown) => {

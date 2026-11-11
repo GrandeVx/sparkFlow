@@ -48,6 +48,9 @@ describe('runView', () => {
     });
     expect(runView(pending, false, job, [listed('j2', 'done')])).toEqual({ state: 'finishing' });
     expect(runView(pending, false, polled({ status: 'failed' }), [])).toEqual({ state: 'finishing' });
+    // A Composition's export is done and our server mixes its sound: still running, whatever Studio says.
+    const mixing = { pendingJob: { ...pending.pendingJob, mixing: 'exports/j2.mp4' } };
+    expect(runView(mixing, false, job, [listed('j2', 'done')])).toEqual({ state: 'running', stage: 'mixing the audio', at: 0, of: 0, preview: null });
   });
 
   it('ignores a poll of another job', () => {
