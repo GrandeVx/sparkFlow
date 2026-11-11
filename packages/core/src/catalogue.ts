@@ -106,9 +106,12 @@ export type ModelInfo = {
   detail?: string;
   sizeGb?: number;
   licence?: string;
-  // The command Studio shows to install it; only for one that is not installed.
-  install?: string;
+  // How to install it, from what Studio shows for its missing parts; only for one that is not installed.
+  install?: Install;
 };
+// `commands`: the distinct shell commands; `notes`: what Studio shows that is not a command ("downloaded on first
+// use"); `sources`: the repositories the files come from.
+export type Install = { commands: string[]; notes: string[]; sources: string[] };
 export type ModelGroupId = 'image' | 'video' | 'speech' | 'music' | 'sfx' | 'llm' | 'other';
 export type ModelGroup = { id: ModelGroupId; label: string; models: ModelInfo[] };
 export type CatalogueSources = {
@@ -153,15 +156,45 @@ const statusOf = (need: StudioNeed): ModelStatus => needStatus[need.state] ?? 'm
 const normal = (name: string | undefined) => (name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 // "… then run `bash oneshot-setup-spark.sh --sound`." -> the command.
 const commandIn = (text: string) => /`([^`]+)`/.exec(text)?.[1];
-const commandOf = (need: StudioNeed | undefined) => (need?.install?.how === 'first_use' ? undefined : need?.install?.shown);
+// Studio's install kinds whose `shown` is a shell command (app/discover.py install_plan()); the others ("lora",
+// "first_use", "manual") show a note.
+const commandKinds = new Set(['hf', 'oneshot', 'script']);
+// The repository in `download`: "hf download fishaudio/drama-3", "… (Comfy-Org/MOSS-Image)", "from huggingface.co/x/y".
+const repoIn = (download: string | null | undefined) =>
+  /(?:hf download |\(|huggingface\.co\/)([\w.-]+\/[\w.-]+)(?=[\s)]|$)/.exec(download ?? '')?.[1];
+const distinct = (items: (string | null | undefined)[]) => [...new Set(items.filter((one): one is string => !!one?.trim()))];
+
+// How to install the parts of `parts` that are not there; undefined when Studio shows nothing for them.
+function installOf(parts: readonly StudioNeed[]): Install | undefined {
+  const missing = parts.filter((one) => one.state !== 'expected');
+  const isCommand = (one: StudioNeed) => commandKinds.has(one.install?.how ?? '');
+  const install = {
+    commands: distinct(missing.filter(isCommand).map((one) => one.install?.shown)),
+    notes: distinct(missing.filter((one) => !isCommand(one)).map((one) => one.install?.shown)),
+    sources: distinct(missing.map((one) => repoIn(one.download))),
+  };
+  return install.commands.length + install.notes.length > 0 ? install : undefined;
+}
 
 // Optional fields only when they have a value: the types are exact (exactOptionalPropertyTypes).
-type Extra = Partial<Record<'note' | 'detail' | 'licence' | 'install', string | null | undefined>> & { sizeGb?: number | null | undefined };
+type Extra = Partial<Record<'note' | 'detail' | 'licence', string | null | undefined>> & {
+  sizeGb?: number | null | undefined;
+  install?: Install | undefined;
+};
 function info(base: Pick<ModelInfo, 'id' | 'label' | 'status'>, extra: Extra): ModelInfo {
   const kept = Object.entries(extra).filter(
     ([key, value]) => value != null && value !== '' && (key !== 'install' || base.status !== 'installed'),
   );
   return { ...base, ...Object.fromEntries(kept) };
+}
+// A model's own file and the engine's files that are no model's.
+const partsOf = (need: StudioNeed | undefined, engineNeeds: readonly StudioNeed[]) =>
+  need === undefined ? [] : [need, ...engineNeeds.filter((one) => one.model == null)];
+
+// Sound effects and foley name their command only inside their reason.
+function installFromWhy(why: string): Install | undefined {
+  const command = commandIn(why);
+  return command === undefined ? undefined : { commands: [command], notes: [], sources: [] };
 }
 
 // One model of discover, with the engine's other files: a required one missing makes it partly installed.
@@ -175,7 +208,7 @@ function fromModelNeed(need: StudioNeed & { model: string }, engineNeeds: readon
       detail: status === 'partial' ? `${missing} file${missing === 1 ? '' : 's'} it needs ${missing === 1 ? 'is' : 'are'} missing` : undefined,
       sizeGb: need.install?.size_gb,
       licence,
-      install: commandOf(need),
+      install: installOf(partsOf(need, engineNeeds)),
     },
   );
 }
@@ -183,16 +216,17 @@ function fromModelNeed(need: StudioNeed & { model: string }, engineNeeds: readon
 // An engine without a model of its own (Whisper, the LoRA hub): one entry counting its files.
 function fromEngine(engine: string, needs: readonly StudioNeed[]): ModelInfo {
   const present = needs.filter((one) => one.state === 'expected').length;
-  // None there: "needs linking" or "needs converting" when a part says so.
+  // None there: "needs linking" or "needs converting" when a part says so. Only optional parts missing: installed.
   const none = needs.map(statusOf).find((one) => one !== 'missing') ?? 'missing';
-  const status: ModelStatus = present === needs.length ? 'installed' : present === 0 ? none : 'partial';
+  const required = needs.some((one) => !one.optional && one.state !== 'expected');
+  const status: ModelStatus = present === 0 ? none : required ? 'partial' : 'installed';
   const sizes = needs.flatMap((one) => (one.install?.size_gb == null ? [] : [one.install.size_gb]));
   return info(
     { id: engine, label: engine, status },
     {
       note: needs.length > 1 ? `${present} of ${needs.length} parts installed` : undefined,
       sizeGb: sizes.length > 0 ? sizes.reduce((sum, one) => sum + one, 0) : undefined,
-      install: needs.map((one) => (one.state === 'expected' ? undefined : commandOf(one))).find(Boolean),
+      install: installOf(needs),
     },
   );
 }
@@ -218,7 +252,7 @@ export function modelGroups({ caps, discover, sound, providers }: CatalogueSourc
         note: entry.note,
         detail: filed ? 'Its files are there, but Studio does not offer it' : undefined,
         sizeGb: entry.sizeGb,
-        install: commandOf(need),
+        install: installOf(partsOf(need, need ? engineNeeds(need) : [])),
       },
     );
   });
@@ -247,7 +281,7 @@ export function modelGroups({ caps, discover, sound, providers }: CatalogueSourc
           detail: engine.available ? undefined : engine.why,
           sizeGb: need?.install?.size_gb,
           licence: engine.licence,
-          install: commandOf(need),
+          install: installOf(partsOf(need, need ? engineNeeds(need) : [])),
         },
       ),
     };
@@ -260,7 +294,11 @@ export function modelGroups({ caps, discover, sound, providers }: CatalogueSourc
   const sfx = Object.entries(sound?.kinds ?? {}).map(([id, kind]) =>
     info(
       { id, label: soundNames[id] ?? id, status: kind.ready ? 'installed' : 'missing' },
-      { detail: kind.ready ? undefined : kind.why, licence: kind.licence, install: commandIn(kind.why) },
+      {
+        detail: kind.ready ? undefined : kind.why,
+        licence: kind.licence,
+        install: installFromWhy(kind.why),
+      },
     ),
   );
 

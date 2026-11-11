@@ -1,7 +1,7 @@
 import type { Generation } from '@spark-flow/core';
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { deleteGeneration, fetchFlow, nodeAction, type NodeAction } from '../api/flows';
+import { deleteGeneration, findFlow, nodeAction, type NodeAction } from '../api/flows';
 import { nextRequest, useCanvas } from '../canvas/store';
 import { conflictCount, saveNow, type SaveOutcome } from '../flow/autosave';
 
@@ -14,11 +14,20 @@ type Runs = {
   viewing: Record<string, string>;
   // The last read of the flow failed: keep reading, a run the server took may not be on the canvas yet.
   stale: boolean;
+  // The server no longer has the open flow: reading it stops.
+  gone: boolean;
   // The ended "Run from here" whose outcome the user closed.
   dismissedChain: string | null;
 };
 
-export const useRuns = create<Runs>()(() => ({ starting: {}, errors: {}, viewing: {}, stale: false, dismissedChain: null }));
+const fresh: Runs = { starting: {}, errors: {}, viewing: {}, stale: false, gone: false, dismissedChain: null };
+export const useRuns = create<Runs>()(() => fresh);
+
+// All of it is about the open flow: another flow starts afresh (a duplicate keeps the node ids).
+useCanvas.subscribe((state, previous) => {
+  if (state.meta?.id !== previous.meta?.id) useRuns.setState(fresh);
+});
+const isOpen = (flowId: string) => useCanvas.getState().meta?.id === flowId;
 
 const without = <T,>(record: Record<string, T>, key: string): Record<string, T> =>
   Object.fromEntries(Object.entries(record).filter(([one]) => one !== key));
@@ -33,11 +42,18 @@ async function sync(): Promise<void> {
   if (id === undefined) return;
   const seq = nextRequest();
   try {
-    useCanvas.getState().synced(await fetchFlow(id), seq);
+    const flow = await findFlow(id);
+    if (!isOpen(id)) return;
+    if (flow === null) {
+      useRuns.setState({ stale: false, gone: true });
+      useCanvas.getState().setSaveStatus('failed', 'This flow no longer exists on the server');
+      return;
+    }
+    useCanvas.getState().synced(flow, seq);
     useRuns.setState({ stale: false });
   } catch (error) {
     console.error('[runs] reading the flow failed:', error);
-    useRuns.setState({ stale: true });
+    if (isOpen(id)) useRuns.setState({ stale: true });
   }
 }
 
@@ -49,10 +65,12 @@ const unsaved: Record<Exclude<SaveOutcome, 'saved'>, string> = {
   refused: 'The server refused to save this flow (see the save status at the top), so it cannot run.',
 };
 
-// Sends a run, a run from here or a cancel. `accepted` runs once the server took it.
+// Sends a run, a run from here or a cancel. `accepted` runs once the server took it. What it shows lands only while
+// its flow is open: the next flow may have a node of the same id.
 async function request(nodeId: string, action: NodeAction, accepted = () => {}): Promise<void> {
   const flowId = useCanvas.getState().meta?.id;
   if (flowId === undefined) return;
+  const here = (show: () => void) => isOpen(flowId) && show();
   setError(nodeId, null);
   setStarting(nodeId, true);
   try {
@@ -62,13 +80,12 @@ async function request(nodeId: string, action: NodeAction, accepted = () => {}):
     if (saved !== 'saved') throw new Error(unsaved[saved]);
     if (conflictCount() !== before) throw new Error(unsaved.conflict);
     const refused = await nodeAction(flowId, nodeId, action);
-    if (refused === null) accepted();
-    else setError(nodeId, refused);
+    here(() => (refused === null ? accepted() : setError(nodeId, refused)));
   } catch (error) {
-    setError(nodeId, error instanceof Error ? error.message : `The ${action} request failed`);
+    here(() => setError(nodeId, error instanceof Error ? error.message : `The ${action} request failed`));
   } finally {
     await sync();
-    setStarting(nodeId, false);
+    here(() => setStarting(nodeId, false));
   }
 }
 
@@ -95,12 +112,13 @@ export async function deleteTake(nodeId: string, generationId: string): Promise<
   const seq = nextRequest();
   try {
     const flow = await deleteGeneration(flowId, nodeId, generationId);
+    if (!isOpen(flowId)) return;
     const { nodes, updateNode, synced } = useCanvas.getState();
     if (nodes.find((node) => node.id === nodeId)?.data.selected === generationId) updateNode(nodeId, { selected: undefined });
     synced(flow, seq);
     useRuns.setState((state) => ({ viewing: state.viewing[nodeId] === generationId ? without(state.viewing, nodeId) : state.viewing }));
   } catch (error) {
-    setError(nodeId, error instanceof Error ? error.message : 'Deleting the generation failed');
+    if (isOpen(flowId)) setError(nodeId, error instanceof Error ? error.message : 'Deleting the generation failed');
   }
 }
 export const dismissError = (nodeId: string) => setError(nodeId, null);
@@ -121,7 +139,8 @@ export function useRunSync() {
   );
   const starting = useRuns((state) => Object.keys(state.starting).length > 0);
   const stale = useRuns((state) => state.stale);
-  const active = running || starting || stale;
+  const gone = useRuns((state) => state.gone);
+  const active = (running || starting || stale) && !gone;
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => void sync(), POLL);

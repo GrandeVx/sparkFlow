@@ -37,8 +37,9 @@ export function StatusPage() {
   const connected = useLive((state) => state.connected);
   const history = useTelemetryHistory();
   const samples = history.data?.samples ?? [];
-  // The Spark's clock, not this computer's: they may differ by seconds.
-  const to = telemetry?.time ?? samples.at(-1)?.t ?? 0;
+  // The Spark's clock, not this computer's: they may differ by seconds. The later of the live reading and the
+  // history, so the charts keep moving when the event stream drops while the history is still read.
+  const to = Math.max(telemetry?.time ?? 0, samples.at(-1)?.t ?? 0);
   const live: Record<Reading, number | null | undefined> = {
     gpu: telemetry?.gpu?.util_pct,
     mem: telemetry?.memory?.used_pct,

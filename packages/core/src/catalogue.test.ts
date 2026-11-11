@@ -84,22 +84,35 @@ describe('modelCatalogue', () => {
 });
 
 describe('modelGroups', () => {
-  const part = (id: string, engine: string, state: string, extra: object = {}) => ({ id, label: id, engine, state, ...extra });
-  const shown = (command: string, size?: number) => ({ install: { how: 'oneshot', shown: command, size_gb: size ?? null } });
-  // Trimmed from the live `/api/discover`, `/api/sound/state`, and the licences of `/api/voice/state` and `/api/music/state`.
+  // Trimmed from the live `/api/discover` on the Spark (2026-11-11): the commands and downloads are Studio's own.
+  const oneshot = 'bash oneshot-setup-spark.sh --no-render';
+  const part = (id: string, engine: string, state: string, how: string, shown: string, download: string, extra: object = {}) => ({
+    id,
+    label: id,
+    engine,
+    state,
+    download,
+    install: { how, shown, size_gb: null },
+    ...extra,
+  });
+  const model = (key: string, label: string) => ({ model: key, model_metadata: { label } });
   const live = studioDiscoverSchema.parse({
     needs: [
-      part('qwen-image-2.1', 'Picture (Qwen-Image-2.1)', 'expected', { model: 'qwen', model_metadata: { label: 'Qwen-Image 2.1 Turbo' } }),
-      part('flux3k-fast', 'Picture (FLUX3-K)', 'missing', { model: 'flux3k-fast', model_metadata: { label: 'FLUX3-K Fast' }, ...shown('bash oneshot.sh') }),
-      part('fasth3', 'Video (FastH3)', 'expected', { model: 'video', model_metadata: { label: 'FastH3' } }),
-      part('h3-vae', 'Video (FastH3)', 'missing', { optional: false }),
-      part('fasth3-int8', 'Video (FastH3)', 'missing', { optional: true }),
-      part('ref2va', 'Video (MiniMax H3)', 'found', { model: 'ref2va', model_metadata: { label: 'MiniMax H3 references' } }),
-      part('drama3', 'Voice (Drama 3)', 'expected', { model: 'voice', model_metadata: { label: 'Fish Audio Drama 3' } }),
-      part('music3', 'Music (MiniMax-Music3)', 'expected', { model: 'music', model_metadata: { label: 'MiniMax-Music3' }, ...shown('bash music.sh', 22) }),
-      part('whisper-faster', 'Speech check (Whisper)', 'expected', { install: { how: 'first_use', shown: 'downloaded on first use' } }),
-      part('whisper-openai', 'Speech check (Whisper)', 'missing', { install: { how: 'first_use', shown: 'downloaded on first use' } }),
-      part('motion-depth', 'Motion Previs', 'needs-conversion', shown('bash motion.sh')),
+      part('qwen-image-2.1', 'Picture (Qwen-Image-2.1)', 'expected', 'oneshot', oneshot, 'oneshot-setup-spark.sh (Comfy-Org/Qwen-Image-2.1)', model('qwen', 'Qwen-Image 2.1 Turbo')),
+      part('flux3k-fast', 'Picture (FLUX3-K)', 'missing', 'oneshot', oneshot, 'oneshot-setup-spark.sh (black-forest-labs/flux-3-image-klein-comfy)', { optional: true, ...model('flux3k-fast', 'FLUX3-K Fast') }),
+      part('flux3k-vae', 'Picture (FLUX3-K)', 'missing', 'oneshot', oneshot, 'oneshot-setup-spark.sh (black-forest-labs/flux-3-image-klein-comfy)', { optional: true }),
+      part('flux3k-system-prompts', 'Picture (FLUX3-K)', 'missing', 'oneshot', `${oneshot} --flux3`, 'oneshot-setup-spark.sh --flux3 (black-forest-labs/flux-3-image-klein-pup)', { optional: true }),
+      part('fasth3', 'Video (FastH3)', 'expected', 'oneshot', oneshot, 'oneshot-setup-spark.sh (FastVideo/FastVideo-FastH3-Comfy)', model('video', 'FastH3')),
+      // Made missing here, though it is there on the Spark: a required part that is missing.
+      part('h3-video-vae', 'Video (FastH3)', 'missing', 'oneshot', oneshot, 'oneshot-setup-spark.sh (FastVideo/FastVideo-FastH3-Comfy)', { optional: false }),
+      part('fasth3-int8', 'Video (FastH3)', 'missing', 'oneshot', oneshot, 'oneshot-setup-spark.sh', { optional: true }),
+      part('ref2va', 'Video (MiniMax H3)', 'found', 'oneshot', oneshot, 'oneshot-setup-spark.sh (Comfy-Org/MiniMax-H3)', model('ref2va', 'MiniMax H3 references')),
+      part('drama3-checkpoint', 'Voice (Drama 3)', 'expected', 'hf', 'hf download fishaudio/drama-3 --local-dir /home/ascentgx10/models/drama-3', 'hf download fishaudio/drama-3', model('voice', 'Fish Audio Drama 3')),
+      { ...part('music3-weights', 'Music (MiniMax-Music3)', 'expected', 'oneshot', `${oneshot} --music`, 'oneshot-setup-spark.sh --music (22 GB)', model('music', 'MiniMax-Music3')), install: { how: 'oneshot', shown: `${oneshot} --music`, size_gb: 22 } },
+      part('whisper-faster', 'Speech check (Whisper)', 'expected', 'first_use', 'downloaded by faster-whisper on first use', 'downloaded by faster-whisper on first use', { optional: true }),
+      part('whisper-openai', 'Speech check (Whisper)', 'missing', 'first_use', 'downloaded by openai-whisper on first use', 'downloaded by openai-whisper on first use', { optional: true }),
+      part('motion-depth', 'Motion Previs', 'needs-conversion', 'script', 'bash scripts/setup-motion.sh', 'scripts/setup-motion.sh', { optional: true }),
+      part('lora:camera-motion', 'LoRA hub', 'missing', 'lora', "the LoRA hub's Install", "the LoRA hub's Install (from huggingface.co/Jojocodex/minimax-h3-Camera-Motion-lora)", { optional: true }),
     ],
   });
   const withLicences = capabilitiesSchema.parse({
@@ -113,8 +126,15 @@ describe('modelGroups', () => {
       },
     },
   });
+  // From the live `/api/sound/state`.
   const sound = studioSoundStateSchema.parse({
-    kinds: { sfx: { ready: false, why: 'Gated: accept it, then run `bash oneshot.sh --sound`.', licence: 'Stability AI Community License' } },
+    kinds: {
+      sfx: {
+        ready: false,
+        why: 'Stable Audio Open is not downloaded: … sign in, then run `bash oneshot-setup-spark.sh --sound`.',
+        licence: 'Stable Audio Open 1.0 · Stability AI Community License',
+      },
+    },
   });
   const groups = modelGroups({
     caps: withLicences,
@@ -122,51 +142,58 @@ describe('modelGroups', () => {
     sound,
     providers: [{ id: 'qwen38', label: 'Qwen3.8', model: 'qwen3.8', vision: true, reachable: false }],
   });
-  const view = (id: string) =>
-    groups.find((group) => group.id === id)?.models.map(({ label, status, detail, sizeGb, licence, install }) => ({ label, status, detail, sizeGb, licence, install }));
+  const group = (id: string) => groups.find((one) => one.id === id)?.models ?? [];
+  const brief = (id: string) => group(id).map(({ label, status, detail, install }) => ({ label, status, detail, install }));
 
   it('groups by what each model makes, in a fixed order, leaving empty groups out', () => {
-    expect(groups.map((group) => group.label)).toEqual(['Image', 'Video', 'Speech', 'Music', 'Sound effects', 'LLM', 'Other']);
+    expect(groups.map((one) => one.label)).toEqual(['Image', 'Video', 'Speech', 'Music', 'Sound effects', 'LLM', 'Other']);
   });
 
-  it("states each model in plain words, with the install command only for what is not installed", () => {
-    expect(view('image')).toEqual([
-      { label: 'Qwen 2.1 Turbo', status: 'installed', detail: undefined, sizeGb: undefined, licence: undefined, install: undefined },
-      { label: 'FLUX3-K Fast', status: 'missing', detail: undefined, sizeGb: undefined, licence: undefined, install: 'bash oneshot.sh' },
-    ]);
-    // A required file of FastH3 is missing; an optional one does not count.
-    expect(view('video')?.map(({ label, status, detail }) => [label, status, detail])).toEqual([
-      ['FastH3', 'partial', '1 file it needs is missing'],
-      ['MiniMax H3 references', 'link', undefined],
-    ]);
-    expect(statusText.link).toBe('On disk, needs linking');
-  });
-
-  it('takes licences, reasons and sizes from the voice, music and sound states, matching song engines to discover', () => {
-    expect(view('speech')?.[0]).toMatchObject({ status: 'installed', licence: 'Fish Audio Community License' });
-    expect(view('music')).toEqual([
-      { label: 'YuE2', status: 'installed', detail: undefined, sizeGb: undefined, licence: 'CC BY-NC 4.0', install: undefined },
-      { label: 'MiniMax Music 3', status: 'partial', detail: 'Not built', sizeGb: 22, licence: undefined, install: 'bash music.sh' },
-    ]);
-    expect(view('sfx')).toEqual([
+  it("gives a missing model its engine's distinct commands and sources, and nothing to install for an installed one", () => {
+    expect(brief('image')).toEqual([
+      { label: 'Qwen 2.1 Turbo', status: 'installed', detail: undefined, install: undefined },
       {
-        label: 'Sound effects',
+        label: 'FLUX3-K Fast',
         status: 'missing',
-        detail: 'Gated: accept it, then run `bash oneshot.sh --sound`.',
-        sizeGb: undefined,
-        licence: 'Stability AI Community License',
-        install: 'bash oneshot.sh --sound',
+        detail: undefined,
+        install: {
+          commands: [oneshot, `${oneshot} --flux3`],
+          notes: [],
+          sources: ['black-forest-labs/flux-3-image-klein-comfy', 'black-forest-labs/flux-3-image-klein-pup'],
+        },
       },
     ]);
   });
 
-  it('lists LLM providers as running or not, and engines without a model of their own by their parts', () => {
-    expect(view('llm')).toEqual([
-      { label: 'Qwen3.8', status: 'stopped', detail: undefined, sizeGb: undefined, licence: undefined, install: undefined },
+  it('counts only required parts toward "partly installed", and states linking in plain words', () => {
+    expect(brief('video').map(({ label, status, detail }) => [label, status, detail])).toEqual([
+      ['FastH3', 'partial', '1 file it needs is missing'],
+      ['MiniMax H3 references', 'link', undefined],
     ]);
-    expect(groups.at(-1)?.models.map(({ label, status, note, install }) => [label, status, note, install])).toEqual([
-      ['Speech check (Whisper)', 'partial', '1 of 2 parts installed', undefined],
-      ['Motion Previs', 'convert', undefined, 'bash motion.sh'],
+    expect(group('video')[0]?.install).toEqual({ commands: [oneshot], notes: [], sources: ['FastVideo/FastVideo-FastH3-Comfy'] });
+    expect(statusText.link).toBe('On disk, needs linking');
+  });
+
+  it('takes licences, reasons and sizes from the voice, music and sound states, matching song engines to discover', () => {
+    expect(group('speech')[0]).toMatchObject({ status: 'installed', licence: 'Fish Audio Community License' });
+    expect(group('music').map(({ label, status, detail, sizeGb, licence }) => ({ label, status, detail, sizeGb, licence }))).toEqual([
+      { label: 'YuE2', status: 'installed', detail: undefined, sizeGb: undefined, licence: 'CC BY-NC 4.0' },
+      { label: 'MiniMax Music 3', status: 'partial', detail: 'Not built', sizeGb: 22, licence: undefined },
+    ]);
+    expect(group('sfx')[0]).toMatchObject({
+      status: 'missing',
+      licence: 'Stable Audio Open 1.0 · Stability AI Community License',
+      install: { commands: ['bash oneshot-setup-spark.sh --sound'], notes: [], sources: [] },
+    });
+  });
+
+  it('lists LLMs as running or not, and engines without a model by their parts, with notes kept apart from commands', () => {
+    expect(brief('llm')).toEqual([{ label: 'Qwen3.8', status: 'stopped', detail: undefined, install: undefined }]);
+    expect(group('other').map(({ label, status, note, install }) => [label, status, note, install])).toEqual([
+      // Only an optional part is missing: installed, with nothing to install.
+      ['Speech check (Whisper)', 'installed', '1 of 2 parts installed', undefined],
+      ['Motion Previs', 'convert', undefined, { commands: ['bash scripts/setup-motion.sh'], notes: [], sources: [] }],
+      ['LoRA hub', 'missing', undefined, { commands: [], notes: ["the LoRA hub's Install"], sources: ['Jojocodex/minimax-h3-Camera-Motion-lora'] }],
     ]);
   });
 });

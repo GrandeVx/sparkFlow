@@ -8,6 +8,10 @@ export type PendingDeletion = { ids: string[]; title: string; detail: string; ge
 
 // A deletion waiting for the user to confirm it.
 export const useDeletion = create<{ pending: PendingDeletion | null }>()(() => ({ pending: null }));
+// A confirmation asked in one flow is not answered in another (a duplicate keeps the node ids).
+useCanvas.subscribe((state, previous) => {
+  if (state.meta?.id !== previous.meta?.id && useDeletion.getState().pending !== null) useDeletion.setState({ pending: null });
+});
 
 const runs = (node: CanvasNode) => node.data.generations.length;
 const running = (node: CanvasNode) => node.data.pendingJob !== undefined || node.data.submitting !== undefined;

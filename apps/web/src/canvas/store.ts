@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { docKey, toCanvas, toFlow, type CanvasEdge, type CanvasNode, type FlowMeta, type NodeData } from '../flow/convert';
 import { withoutConsent } from '../nodes/consent';
 import { nodeCatalog } from './catalog';
+import { newId } from '../ui/ids';
 
 type Snapshot = { nodes: CanvasNode[]; edges: CanvasEdge[] };
 export type Upload = { progress: number; error?: string };
@@ -26,10 +27,11 @@ type CanvasState = {
   // The sequence number (see `nextRequest`) of the server answer whose runner fields are shown.
   runnerSeq: number;
 
-  // `seq`: the sequence number of the request that brought `flow`; 0 for the first load.
+  // `seq`: the sequence number of the request that brought `flow`; 0 for the first load. Loading another flow drops
+  // the per-flow state of the last (uploads here; deletion.ts and run/runs.ts reset theirs on the same change).
   load(flow: Flow, seq?: number): void;
   // A save went through: take the new rev, and the runner's fields unless a newer answer brought them already;
-  // keep local edits made meanwhile.
+  // keep local edits made meanwhile. Ignored when `flow` is not the open one.
   saved(flow: Flow, key: string, seq: number): void;
   // The server's copy, read while nodes run: take only the runner's fields, unless a newer answer brought them.
   synced(flow: Flow, seq: number): void;
@@ -141,8 +143,11 @@ export const useCanvas = create<CanvasState>()((set, get) => {
         const canvas = toCanvas(flow);
         // The flow wins, but runner fields older than the ones shown do not come back with it.
         const older = seq !== 0 && seq <= state.runnerSeq;
+        // Another flow: what this page held for the last one (uploads in progress) does not carry over.
+        const other = flow.id !== state.meta?.id;
         return {
           ...canvas,
+          ...(other ? { uploads: {}, tool: 'select' as const } : {}),
           nodes: older ? withRunnerFields(canvas.nodes, dataById(state.nodes)) : canvas.nodes,
           past: [],
           future: [],
@@ -156,6 +161,8 @@ export const useCanvas = create<CanvasState>()((set, get) => {
 
     saved(flow, key, seq) {
       set((state) => {
+        // A late answer for a flow no longer open.
+        if (state.meta?.id !== flow.id) return {};
         const newer = seq > state.runnerSeq;
         return {
           savedKey: key,
@@ -196,7 +203,7 @@ export const useCanvas = create<CanvasState>()((set, get) => {
     checkpoint: () => edit(() => ({})),
 
     addNode(type, position) {
-      const id = crypto.randomUUID();
+      const id = newId();
       const node: CanvasNode = {
         id,
         type,
@@ -210,7 +217,7 @@ export const useCanvas = create<CanvasState>()((set, get) => {
 
     addEdge({ source, target, port, type }) {
       const edge: CanvasEdge = {
-        id: crypto.randomUUID(),
+        id: newId(),
         source,
         sourceHandle: 'out',
         target,
@@ -251,7 +258,7 @@ export const useCanvas = create<CanvasState>()((set, get) => {
       if (picked.length === 0) return;
       // A copy starts with no runs (generations belong to the server) and no consent to clone a voice.
       const copies: CanvasNode[] = picked.map((node) => ({
-        id: crypto.randomUUID(),
+        id: newId(),
         type: node.type,
         position: { x: node.position.x + 40, y: node.position.y + 40 },
         selected: true,

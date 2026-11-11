@@ -16,7 +16,8 @@ export function CanvasPage({ id }: { id: string }) {
   const opened = useQuery({
     queryKey: ['flow', id],
     queryFn: async () => {
-      await savesSettled();
+      // This flow's own save, if the user left it with changes not yet stored.
+      await savesSettled(id);
       return findFlow(id);
     },
     gcTime: 0,

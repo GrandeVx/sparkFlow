@@ -1,4 +1,4 @@
-import { flowSchema } from '@spark-flow/core';
+import { flowSchema, withoutConsent } from '@spark-flow/core';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { Runner, RunnerResult } from '../runner/runner';
@@ -56,11 +56,19 @@ export function flowRoutes(store: FlowStore, runner: Runner): Hono {
     return c.body(null, 204);
   });
 
-  // A copy with the same nodes, edges and generations; jobs in flight stay with the original.
+  // A copy with the same nodes, edges and generations, and the same ids: they are unique within a flow, every record
+  // that names them (edges, mentions, `selected`) lives in that flow's file, and the page drops what it held for one
+  // flow when it opens another. Jobs in flight stay with the original; a voice-clone consent is not copied: it was
+  // given for that node by its user.
   app.post('/:id/duplicate', async (c) => {
     const source = await store.get(c.req.param('id'));
     if (source === null) return notFound(c);
-    const nodes = source.nodes.map((node) => ({ ...node, pendingJob: undefined, submitting: undefined }));
+    const nodes = source.nodes.map((node) => ({
+      ...node,
+      params: withoutConsent(node.params),
+      pendingJob: undefined,
+      submitting: undefined,
+    }));
     const name = `${source.name} copy`.slice(0, 200);
     return c.json(await store.create(name, { nodes, edges: source.edges, viewport: source.viewport }), 201);
   });

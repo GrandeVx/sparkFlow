@@ -99,12 +99,21 @@ function quality([value, text]: [string, string]): Choice {
 }
 
 // Hard-coded: Studio names neither upscale method nor serves their scales and colour fixes (app/actions.py build()).
-// "h3" is MiniMax H3 with Studio's "Video Upscaler LoRA". `ready` and `why` are Studio's.
+// "h3" is MiniMax H3 with Studio's "Video Upscaler LoRA". `ready` and `why` are Studio's: when the action as a whole
+// is not ready Studio hides it, so neither method is; without Studio's actions at all, we say we could not read them.
 export function upscaleMethods(caps: Capabilities): { id: string; label: string; note: string; ready: boolean; why: string }[] {
   const upscale = caps.actions?.upscale;
+  const unread = "Could not read Studio's upscale methods";
+  const whole = upscale === undefined ? unread : upscale.ready ? '' : upscale.why || 'Studio does not offer upscaling now';
   return [
-    { id: 'recavsr', label: 'ReCaVSR', note: '2x or 4x, keeps the frame rate and sound', ready: upscale?.recavsr_ready ?? false, why: upscale?.recavsr_why ?? '' },
-    { id: 'h3', label: 'H3 Upscaler', note: upscale?.lora_name ?? 'Video Upscaler LoRA', ready: upscale?.ready ?? false, why: upscale?.why ?? '' },
+    {
+      id: 'recavsr',
+      label: 'ReCaVSR',
+      note: '2x or 4x, keeps the frame rate and sound',
+      ready: whole === '' && upscale?.recavsr_ready === true,
+      why: whole || upscale?.recavsr_why || 'Not installed',
+    },
+    { id: 'h3', label: 'H3 Upscaler', note: upscale?.lora_name ?? 'Video Upscaler LoRA', ready: whole === '', why: whole },
   ];
 }
 const scales: Choice[] = [

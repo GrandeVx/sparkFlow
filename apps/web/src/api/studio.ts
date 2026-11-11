@@ -112,13 +112,14 @@ export const useStorage = () =>
 export const useSoundState = () =>
   useQuery({ queryKey: ['studio', 'sound'], queryFn: async () => studioSoundStateSchema.parse(await get('/api/sound/state')), staleTime: 60_000 });
 
-// Asks Studio to give back what its idle modules hold. It never touches what a running job uses.
+// Asks Studio, through our server's fixed route, to give back what its idle modules hold. It never touches what a
+// running job uses.
 export function useReleaseMemory() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async () => {
-      const res = await fetch('/api/memory/release', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-      if (!res.ok) throw new Error(`Studio refused the release (${res.status})`);
+      const res = await fetch('/app-api/memory/release', { method: 'POST' });
+      if (!res.ok) throw new Error(`The release failed (${res.status})`);
     },
     onSettled: () => client.invalidateQueries({ queryKey: ['studio', 'memory'] }),
   });

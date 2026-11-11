@@ -22,6 +22,8 @@ export function MemoryPanel() {
   const release = useReleaseMemory();
   const [asking, setAsking] = useState(false);
   const releasable = memory.data?.releasable_mb ?? 0;
+  // What a release gives back, in Studio's own words ("ComfyUI and its cached models").
+  const idle = (memory.data?.modules ?? []).filter((module) => module.loaded && module.idle).map((module) => module.label);
   return (
     <section className={card}>
       <div className="flex items-start justify-between gap-6">
@@ -33,7 +35,7 @@ export function MemoryPanel() {
         </div>
         <button
           type="button"
-          disabled={releasable <= 0 || release.isPending}
+          disabled={releasable <= 0 || idle.length === 0 || release.isPending}
           onClick={() => setAsking(true)}
           className="h-8 shrink-0 rounded-lg border border-line-strong px-3 text-[13px] font-medium text-fg hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none disabled:opacity-40"
         >
@@ -62,7 +64,7 @@ export function MemoryPanel() {
       {asking && (
         <Confirm
           title="Release idle memory?"
-          detail={`Studio unloads the modules it is not using now, about ${gb(releasable)}: ComfyUI's cached models, and the voice or music engine when one sits idle. A running job keeps what it uses, and programs Studio did not start are left alone. The next run that needs a released module loads it again, so it starts slower.`}
+          detail={`Studio unloads what it holds but is not using now, about ${gb(releasable)}: ${idle.join(', ')}. A running job keeps what it uses, and programs Studio did not start are left alone. The next run that needs a released module loads it again, so it starts slower.`}
           action="Release"
           onConfirm={() => {
             setAsking(false);

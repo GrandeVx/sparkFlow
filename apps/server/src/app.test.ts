@@ -36,13 +36,25 @@ describe('allowlist', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('forwards the memory release, and only as a POST', async () => {
+  it('releases memory with a fixed request, never what the browser sent, and does not proxy Studio\'s route', async () => {
     const { app, calls } = setup();
-    expect((await app.request('/api/memory/release', post({}))).status).toBe(200);
+    const res = await app.request('/app-api/memory/release?modules=bolt', { ...post({}), body: '{"modules":["bolt"]}' });
+    expect(res.status).toBe(204);
+    expect(calls).toHaveLength(1);
     expect(calls[0]?.method).toBe('POST');
     expect(calls[0]?.url).toBe(`${studioUrl}/api/memory/release`);
-    expect((await app.request('/api/memory/release')).status).toBe(404);
+    expect(await calls[0]?.text()).toBe('{}');
+    expect((await app.request('/api/memory/release', post({}))).status).toBe(404);
     expect(calls).toHaveLength(1);
+  });
+
+  it('reports a refused or failed release as 502', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect((await setup(() => new Response('no', { status: 400 })).app.request('/app-api/memory/release', post({}))).status).toBe(502);
+    const down = setup(() => {
+      throw new Error('down');
+    });
+    expect((await down.app.request('/app-api/memory/release', post({}))).status).toBe(502);
   });
 
   it('returns 404 for a listed path with the wrong method', async () => {

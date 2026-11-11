@@ -142,3 +142,9 @@ export const flowSchema = z
     if (hasLoop(flow.edges.filter((edge) => edge.from.node !== edge.to.node))) fail('the edges form a loop');
   });
 export type Flow = z.infer<typeof flowSchema>;
+
+// A Text to Speech node's consent to clone a voice (`params.consent`, the clip's path) was given for that node by its
+// user: a copy of the node does not inherit it.
+export function withoutConsent<T>(params: Readonly<Record<string, T>>): Record<string, T> {
+  return Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'consent'));
+}

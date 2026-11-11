@@ -1,3 +1,4 @@
+import { withoutConsent } from '@spark-flow/core';
 import type { NodeData } from '../flow/convert';
 
 type Params = NodeData['params'];
@@ -13,7 +14,5 @@ export function withConsent(params: Params, clip: string, given: boolean): Param
   return given ? { ...rest, consent: clip } : rest;
 }
 
-// A copy of a node does not inherit its consent: it was given for that node's clip by its user.
-export function withoutConsent(params: Params): Params {
-  return Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'consent'));
-}
+// A copy of a node does not inherit its consent (core's withoutConsent, shared with the server's duplicate).
+export { withoutConsent };

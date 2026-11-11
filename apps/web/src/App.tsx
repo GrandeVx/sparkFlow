@@ -1,8 +1,10 @@
-import { Redirect, Route, Switch } from 'wouter';
+import { Route, Switch } from 'wouter';
 import { CanvasPage } from './canvas/CanvasPage';
+import { LeftSaves } from './flow/LeftSaves';
 import { FlowsPage } from './flows/FlowsPage';
 import { HomePage } from './home/HomePage';
 import { ModelsPage } from './models/ModelsPage';
+import { NotFound } from './shell/NotFound';
 import { Shell } from './shell/Shell';
 import { useStudioEvents } from './status/live';
 import { StatusPage } from './status/StatusPage';
@@ -11,6 +13,15 @@ import { StatusPage } from './status/StatusPage';
 // full-bleed; every other page sits beside the sidebar.
 export function App() {
   useStudioEvents();
+  return (
+    <>
+      <Switches />
+      <LeftSaves />
+    </>
+  );
+}
+
+function Switches() {
   return (
     <Switch>
       <Route path="/flows/:id">{({ id }) => <CanvasPage key={id} id={id} />}</Route>
@@ -21,9 +32,7 @@ export function App() {
             <Route path="/flows" component={FlowsPage} />
             <Route path="/models" component={ModelsPage} />
             <Route path="/status" component={StatusPage} />
-            <Route>
-              <Redirect to="/" replace />
-            </Route>
+            <Route component={NotFound} />
           </Switch>
         </Shell>
       </Route>

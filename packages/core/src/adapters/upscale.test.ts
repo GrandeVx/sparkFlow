@@ -29,13 +29,14 @@ describe('upscale adapter', () => {
     expect(set.ok && set.request.params).toEqual({ video: 'renders/clip.mp4', backend: 'h3', megapixels: 1, denoise: 0.2 });
   });
 
-  it('refuses no video, a Studio that did not say, no method ready, and a re-draw out of range', () => {
+  it('refuses no video, unread actions, an upscale Studio does not offer, and a re-draw out of range', () => {
     expect(errorsOf(buildRequest(upscale(), {}, caps))).toEqual(['Connect a video to upscale']);
     expect(errorsOf(buildRequest(upscale(), { video: clip }, { ...caps, actions: undefined }))).toEqual([
-      'Studio did not say whether it can upscale',
+      "Could not read Studio's upscale methods",
     ]);
-    const none = withUpscale({ ready: false, why: 'the LoRA is missing', recavsr_ready: false, recavsr_why: 'ReCaVSR weights are missing' });
-    expect(errorsOf(buildRequest(upscale(), { video: clip }, none))).toEqual(['ReCaVSR weights are missing']);
+    // Studio hides the whole action when it is not ready, ReCaVSR included.
+    const none = withUpscale({ ready: false, why: 'the LoRA is missing', recavsr_ready: true });
+    expect(errorsOf(buildRequest(upscale(), { video: clip }, none))).toEqual(['the LoRA is missing']);
     expect(errorsOf(buildRequest(upscale({ backend: 'h3', denoise: 0.5 }), { video: clip }, caps))).toEqual([
       'denoise is a number from 0 to 0.4',
     ]);

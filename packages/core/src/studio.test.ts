@@ -67,6 +67,8 @@ describe('studio schemas', () => {
     expect(actions['turnaround']).toEqual(turnaround);
     const older = Object.fromEntries(Object.entries(upscale).filter(([key]) => !key.startsWith('recavsr')));
     expect(studioActionsSchema.parse({ upscale: older }).upscale).toMatchObject({ recavsr_ready: false, recavsr_why: '' });
+    const sizeless = Object.fromEntries(Object.entries(upscale).filter(([key]) => !key.startsWith('megapixel')));
+    expect(studioActionsSchema.parse({ upscale: sizeless }).upscale).toMatchObject({ ready: true, megapixels: [] });
     expect(studioActionsSchema.parse({ upscale: { ready: 'yes' } }).upscale).toBeUndefined();
   });
 });

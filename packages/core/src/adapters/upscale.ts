@@ -8,11 +8,11 @@ import { choose, defined, pathsOf, rangeValue, settle, type Adapter } from './sh
 export const upscaleAdapter: Adapter = (node, inputs, caps) => {
   const [video] = pathsOf(inputs, 'video');
   const { params, ranges } = nodeOptions('upscale', caps, false, node.params);
-  // No method ready: Studio's reason.
+  // No method ready: Studio's reason, or that its actions could not be read.
   const why = upscaleMethods(caps).map((method) => method.why).find(Boolean) ?? 'Studio cannot upscale here';
   const errors = [
     ...(video === undefined ? ['Connect a video to upscale'] : []),
-    ...(caps.actions?.upscale === undefined ? ['Studio did not say whether it can upscale'] : params['backend']?.default == null ? [why] : []),
+    ...(params['backend']?.default == null ? [why] : []),
   ];
   if (errors.length > 0) return { ok: false, errors };
   const backend = choose(node, 'backend', params['backend']);

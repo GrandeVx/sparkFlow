@@ -22,14 +22,19 @@ export function nodeOutput(node: FlowNode): Asset[] {
 export type ResolvedInputs = Record<string, Asset[]>;
 export type InputProblem = { port: string; node: string; reason: string };
 // One incoming edge and what its upstream node gives that the port takes.
-export type ResolvedEdge = { id: string; port: string; from: FlowNode; assets: Asset[] };
+export type ResolvedEdge = { id: string; port: string; type: PortType; from: FlowNode; assets: Asset[] };
 export type Resolved = { inputs: ResolvedInputs; edges: ResolvedEdge[]; problems: InputProblem[] };
 
-const nothingYet = (one: FlowNode) =>
+const typeWords: Record<PortType, string> = { image: 'a picture', video: 'a video', audio: 'a sound', text: 'a text' };
+
+// Why `one` gives a port of `type` nothing: an Upload node may hold a file of another type.
+const nothingYet = (one: FlowNode, type: PortType) =>
   one.type === 'text'
     ? `${one.name} is empty`
     : one.type === 'upload'
-      ? `${one.name} has no file yet`
+      ? one.asset === undefined
+        ? `${one.name} has no file yet`
+        : `${one.name} is not ${typeWords[type]}`
       : `${one.name} has no generation yet`;
 
 // For each input port of `nodeId`, the outputs of the nodes connected to it, in edge order; and the same per edge.
@@ -44,7 +49,7 @@ export function resolveInputs(flow: Flow, nodeId: string): Resolved {
         const from = flow.nodes.find((one) => one.id === edge.from.node);
         return from === undefined
           ? []
-          : [{ id: edge.id, port: port.id, from, assets: nodeOutput(from).filter((asset) => asset.type === port.type) }];
+          : [{ id: edge.id, port: port.id, type: port.type, from, assets: nodeOutput(from).filter((asset) => asset.type === port.type) }];
       }),
   );
   return {
@@ -54,6 +59,6 @@ export function resolveInputs(flow: Flow, nodeId: string): Resolved {
     edges,
     problems: edges
       .filter((edge) => edge.assets.length === 0)
-      .map((edge) => ({ port: edge.port, node: edge.from.id, reason: nothingYet(edge.from) })),
+      .map((edge) => ({ port: edge.port, node: edge.from.id, reason: nothingYet(edge.from, edge.type) })),
   };
 }

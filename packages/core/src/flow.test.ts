@@ -140,6 +140,14 @@ describe('resolveInputs', () => {
       { port: 'last', node: 'e', reason: 'e has no generation yet' },
     ]);
   });
+
+  it('says an upload holding a file of another type is not what the port takes', () => {
+    const f = flow(
+      [node('u', 'upload', { asset: { type: 'image', path: 'uploads/u.png' } }), node('e', 'upload'), node('x', 'upscale')],
+      [edge('u', 'x', 'video'), edge('e', 'x', 'video')],
+    );
+    expect(resolveInputs(f, 'x').problems.map((one) => one.reason)).toEqual(['u is not a video', 'e has no file yet']);
+  });
 });
 
 describe('nodeOptions', () => {

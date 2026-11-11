@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { caps } from './fixtures';
-import { h3ImageModel, nodeOptions, paramValue, pictureSizeFits, pictureSizes } from './options';
+import { h3ImageModel, nodeOptions, paramValue, pictureSizeFits, pictureSizes, upscaleMethods } from './options';
 import { capabilitiesSchema } from './studio';
 
 const h3 = { id: h3ImageModel, label: 'MiniMax H3 Image', note: '6 steps, native high resolution image generation' };
@@ -78,5 +78,15 @@ describe('upscale options', () => {
     const params = nodeOptions('upscale', noRecavsr, false, { backend: 'recavsr' }).params;
     expect(params['backend']?.options.map((option) => option.value)).toEqual(['h3']);
     expect(Object.keys(params)).toEqual(['backend', 'megapixels']);
+  });
+
+  it('offers no method when Studio hides the upscale, and says when its actions could not be read', () => {
+    const hidden = capabilitiesSchema.parse({ ...caps, actions: { upscale: { ...caps.actions?.upscale, ready: false, why: 'LoRA missing' } } });
+    expect(upscaleMethods(hidden).map(({ ready, why }) => [ready, why])).toEqual([
+      [false, 'LoRA missing'],
+      [false, 'LoRA missing'],
+    ]);
+    expect(nodeOptions('upscale', hidden).params['backend']?.options).toEqual([]);
+    expect(upscaleMethods({ ...caps, actions: undefined }).every((one) => one.why === "Could not read Studio's upscale methods")).toBe(true);
   });
 });

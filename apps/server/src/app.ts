@@ -6,6 +6,7 @@ import { requestGuard } from './guard';
 import { health } from './health';
 import type { LlmClient } from './llm/client';
 import { llmRoutes } from './llm/routes';
+import { memoryRelease } from './memory';
 import { studioProxy } from './proxy';
 import type { Runner } from './runner/runner';
 
@@ -24,6 +25,7 @@ export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flo
   app.get('/health', health(studioUrl, fetchFn));
   if (flows) app.route('/app-api/flows', flowRoutes(flows.store, flows.runner));
   if (llm) app.route('/app-api/llm', llmRoutes(llm));
+  app.post('/app-api/memory/release', memoryRelease(studioUrl, fetchFn));
 
   const forward = studioProxy(studioUrl, fetchFn);
   for (const route of studioRoutes) {

@@ -13,8 +13,6 @@ export const studioRoutes = [
   { method: 'GET', path: '/api/telemetry' },
   { method: 'GET', path: '/api/telemetry/history' },
   { method: 'GET', path: '/api/memory' },
-  // Gives back Studio's idle modules (ComfyUI's cache, voice, music); never touches what a running job uses.
-  { method: 'POST', path: '/api/memory/release' },
   { method: 'GET', path: '/api/storage' },
   { method: 'GET', path: '/api/discover' },
   { method: 'GET', path: '/api/edit/state' },

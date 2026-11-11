@@ -71,11 +71,28 @@ Known limits:
 - A waveform is drawn only for files up to 8 MB until the take is first played.
 - The delete confirmation dialog does not trap Tab focus.
 
-## M3
+## M3 — pages and new models (in progress)
 
-Home, Flows list, Spark status, Models (catalogue, install), SFX / Foley.
+| Item | State |
+|---|---|
+| App shell with routing; Home, Flows list (rename, duplicate, delete) | done, reviewed |
+| Spark status page: telemetry with ten minutes of history, loaded modules, confirmed release of idle memory | done, reviewed; the release action was never pressed |
+| Models page: read-only catalogue with state, licence, install commands, free disk | done, reviewed |
+| MiniMax H3 Image: large sizes tied to the model | done, reviewed |
+| Upscale node: ReCaVSR and the H3 upscaler | done, reviewed |
+| Model install from the UI | blocked: needs the user's decision on how Studio is reached |
+| Sound Effects / Foley nodes | blocked: needs a Hugging Face token with the Stable Audio licence accepted, and disk space |
+| Serving the web build from `apps/server` (with `index.html` fallback) | not started; needed for deployment on the Spark |
 
-Done when: SFX is installed from the UI and a foley node runs.
+Checked against the real Spark: one MiniMax H3 Image picture at 2048 x 2048 (35 s); a Video -> Upscale chain with ReCaVSR 2x (864 x 480 to 1728 x 960 in 29 s, sound kept); the H3 upscaler at 1 megapixel (1408 x 768 in 200 s).
+
+Not checked: pictures at 4096 pixels and a 4x upscale through our UI; Studio's refusal of a 4x above 3840 x 2160 reaching the node; the "not ready" display of an upscale method; an upload finishing after leaving the canvas (unit test only); the release of idle memory.
+
+Known limits:
+- Picture sizes, upscale method names, scales and colour fixes are hard-coded because Studio serves none of them.
+- Studio gives a size for one model only (MiniMax-Music3) and no model-specific install command for picture models; the page shows every distinct command of the engine's missing parts and the source repository.
+- A duplicated flow keeps its node and generation ids.
+- Renaming a flow from the list makes a canvas of that flow open in another tab lose its unsaved edits on the next save (server copy wins).
 
 ## M4
 

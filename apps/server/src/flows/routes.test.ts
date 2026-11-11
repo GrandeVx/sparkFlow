@@ -56,7 +56,11 @@ describe('/app-api/flows', () => {
   it('duplicates a flow with its generations but without its jobs in flight, and says which flows run', async () => {
     const source = await store.create('Fox');
     const pending = { jobId: 'job1', request: { kind: 'scout', params: {} }, submittedAt: new Date().toISOString() };
-    const nodes = [node('a', 'image', { generations: [okGeneration('g', [])], pendingJob: pending }), node('b', 'video')];
+    const nodes = [
+      node('a', 'image', { generations: [okGeneration('g', [])], pendingJob: pending }),
+      node('b', 'video'),
+      node('t', 'tts', { params: { consent: 'uploads/voice.wav', temperature: 0.7 } }),
+    ];
     const edges = [{ id: 'e1', from: { node: 'a' }, to: { node: 'b', port: 'first' } }];
     await store.update(source.id, (f) => ({ ...f, nodes, edges, viewport: { x: 5, y: 6, zoom: 0.5 } }));
 
@@ -65,10 +69,13 @@ describe('/app-api/flows', () => {
     const copy = (await res.json()) as Flow;
     expect(copy).toMatchObject({ name: 'Fox copy', rev: 0, edges, viewport: { x: 5, y: 6, zoom: 0.5 } });
     expect(copy.id).not.toBe(source.id);
-    expect(copy.nodes.map((one) => [one.id, one.generations.length, one.pendingJob])).toEqual([
-      ['a', 1, undefined],
-      ['b', 0, undefined],
+    expect(copy.nodes.map((one) => [one.id, one.generations.length, one.pendingJob, one.params])).toEqual([
+      ['a', 1, undefined, {}],
+      ['b', 0, undefined, {}],
+      // The consent to clone a voice is not copied.
+      ['t', 0, undefined, { temperature: 0.7 }],
     ]);
+    expect((await store.get(source.id))?.nodes[2]?.params).toEqual({ consent: 'uploads/voice.wav', temperature: 0.7 });
 
     const list = (await (await app.request('/app-api/flows')).json()) as { id: string; running: boolean }[];
     expect(Object.fromEntries(list.map((one) => [one.id, one.running]))).toEqual({ [source.id]: true, [copy.id]: false });

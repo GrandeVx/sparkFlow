@@ -1,17 +1,17 @@
 import { Boxes, Cpu, House, LayoutGrid, LoaderCircle, Activity, TriangleAlert, type LucideIcon } from 'lucide-react';
-import { Link } from 'wouter';
+import { Link, useRoute } from 'wouter';
 import { glance } from '../status/StatusChip';
 import { useLive } from '../status/live';
 
 function NavLink({ href, icon: Icon, children }: { href: string; icon: LucideIcon; children: string }) {
+  const [active] = useRoute(href);
   return (
     <Link
       href={href}
-      className={(active: boolean) =>
-        `flex h-10 items-center gap-3 rounded-lg px-3 text-[15px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none ${
-          active ? 'bg-node text-fg' : 'text-fg-muted hover:bg-node hover:text-fg'
-        }`
-      }
+      aria-current={active ? 'page' : undefined}
+      className={`flex h-10 items-center gap-3 rounded-lg px-3 text-[15px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none ${
+        active ? 'bg-node text-fg' : 'text-fg-muted hover:bg-node hover:text-fg'
+      }`}
     >
       <Icon className="size-[18px]" strokeWidth={1.6} />
       {children}

@@ -101,8 +101,9 @@ export const studioActionsSchema = z.looseObject({
       ready: z.boolean(),
       why: z.string(),
       lora_name: z.string().nullish().catch(null),
-      megapixels: z.array(z.number().positive()),
-      megapixel: z.number(),
+      // H3's sizes; ReCaVSR needs neither, so one missing must not drop the entry.
+      megapixels: z.array(z.number().positive()).catch([]),
+      megapixel: z.number().nullish().catch(null),
       // Absent on a Studio without ReCaVSR.
       recavsr_ready: z.boolean().catch(false),
       recavsr_why: z.string().catch(''),
@@ -188,6 +189,8 @@ export const studioNeedSchema = z.looseObject({
     .nullish(),
   // Part of an engine it can run without.
   optional: z.boolean().nullish().catch(null),
+  // Where it comes from, in Studio's words ("oneshot-setup-spark.sh (Comfy-Org/MOSS-Image)").
+  download: z.string().nullish().catch(null),
 });
 export type StudioNeed = z.infer<typeof studioNeedSchema>;
 // One odd need must not hide the others.

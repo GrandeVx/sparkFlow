@@ -1,6 +1,6 @@
 import { useReactFlow, useStore } from '@xyflow/react';
 import { ChevronDown, CircleAlert, Cloud, CloudOff, House, LayoutGrid, LoaderCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { StatusChip } from '../status/StatusChip';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../ui/Menu';
@@ -14,8 +14,11 @@ export function TitlePill() {
   const name = useCanvas((state) => state.meta?.name ?? '');
   const setName = useCanvas((state) => state.setName);
   const [draft, setDraft] = useState<string | null>(null);
+  // Escape blurs the field too: its blur must not save.
+  const cancelled = useRef(false);
   const commit = () => {
-    if (draft !== null) setName(draft.trim() || 'Untitled flow');
+    if (draft !== null && !cancelled.current) setName(draft.trim() || 'Untitled flow');
+    cancelled.current = false;
     setDraft(null);
   };
   return (
@@ -48,7 +51,7 @@ export function TitlePill() {
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur();
           if (event.key === 'Escape') {
-            setDraft(null);
+            cancelled.current = true;
             event.currentTarget.blur();
           }
         }}

@@ -27,7 +27,7 @@ export function upscaleCatalogue(caps: Capabilities): Catalogue {
     note,
     available: ready,
     installed: ready,
-    ...(ready ? {} : { why: why || 'Not installed' }),
+    ...(ready ? {} : { why }),
     tags: [],
   }));
   return { param: 'backend', entries, tags: [] };
