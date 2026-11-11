@@ -8,7 +8,7 @@ import {
   type OnConnectEnd,
   type XYPosition,
 } from '@xyflow/react';
-import { useCallback, useState, type DragEvent, type MouseEvent } from 'react';
+import { useCallback, useMemo, useState, type DragEvent, type MouseEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useCapabilities } from '../api/studio';
 import { handleOffset } from '../nodes/layout';
@@ -21,7 +21,7 @@ import { ConfirmDelete } from './ConfirmDelete';
 import { handleType, nodeCatalog, type MenuChoice } from './catalog';
 import { checkConnection, type Candidate } from './connect';
 import { EdgeMenu, openEdgeMenuAt } from './EdgeMenu';
-import { ConnectionLine, edgeComponents } from './edges';
+import { ConnectionLine, edgeComponents, edgeLabel } from './edges';
 import { NodeMenu } from './NodeMenu';
 import { openNodeMenu } from './nodeActions';
 import { useShortcuts } from './shortcuts';
@@ -40,6 +40,11 @@ export function Canvas() {
   const { nodes, edges, viewport, tool } = useCanvas(
     useShallow((state) => ({ nodes: state.nodes, edges: state.edges, viewport: state.meta?.viewport, tool: state.tool })),
   );
+  // Each edge read out by what it connects ("Connection from Text to Image, prompt"), not by its id.
+  const labelled = useMemo(() => {
+    const known = new Map(nodes.map((node) => [node.id, { name: node.data.name, type: node.type ?? 'text' }]));
+    return edges.map((edge) => ({ ...edge, ariaLabel: edgeLabel(edge, known) }));
+  }, [edges, nodes]);
   const canvas = useCanvas.getState;
   const caps = useCapabilities();
   const { screenToFlowPosition } = useReactFlow<CanvasNode, CanvasEdge>();
@@ -114,7 +119,7 @@ export function Canvas() {
     <div className="relative h-full w-full" onDragOver={onDragOver} onDrop={onDrop}>
       <ReactFlow<CanvasNode, CanvasEdge>
         nodes={nodes}
-        edges={edges}
+        edges={labelled}
         nodeTypes={nodeComponents}
         edgeTypes={edgeComponents}
         onNodesChange={useCanvas.getState().onNodesChange}
@@ -122,8 +127,6 @@ export function Canvas() {
         onNodeDragStart={() => canvas().checkpoint()}
         onNodeContextMenu={openMenuAt}
         onEdgeContextMenu={openEdgeMenuAt}
-        // A selected edge is drawn above the nodes, so all of it shows and can be clicked.
-        elevateEdgesOnSelect
         onConnect={(connection: Connection) => connect(connection)}
         onConnectEnd={onConnectEnd}
         isValidConnection={(connection) => checkConnection(connection, caps).ok}

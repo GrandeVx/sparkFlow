@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset } from '../assets';
-import { caps, node } from '../fixtures';
+import { caps, flow, node } from '../fixtures';
 import type { FlowNode } from '../flow';
 import type { ResolvedInputs } from '../inputs';
+import { estimateBody, sizeNote } from '../videoParams';
+import { nodeOptions, paramValue, withParam } from '../options';
+import { inputsHash } from '../stale';
+import { capabilitiesSchema } from '../studio';
 import { buildRequest } from './index';
 
 const pics = (n: number, folder = 'scouts'): Asset[] =>
@@ -98,13 +102,62 @@ describe('video adapter', () => {
     expect(errorsOf(buildRequest(video({ params: { seed: 1, steps: 60 } }), {}, caps))).toEqual(['steps is a whole number from 1 to 50']);
   });
 
-  it('runs a node that stores a named preset at that preset\'s size', () => {
-    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'small' } }), {}, caps))).toMatchObject({ preset: 'custom', width: 864, height: 480 });
-    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'native' } }), {}, caps))).toMatchObject({ width: 1344, height: 768 });
-    // 1280 × 720 is no 16:9 size of the ladder: the nearest is 1280 × 736.
-    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'p720' } }), {}, caps))).toMatchObject({ width: 1280, height: 736 });
-    // A size chosen since wins.
-    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'small', megapixels: 2 } }), {}, caps))).toMatchObject({ width: 1920, height: 1088 });
+  it('sends a node from an older flow its named preset unchanged, until a shape or a size is chosen', () => {
+    const p720 = video({ params: { seed: 7, preset: 'p720' } });
+    expect(paramsOf(buildRequest(p720, {}, caps))).toEqual({ ...base, preset: 'p720', width: undefined, height: undefined });
+    expect('width' in paramsOf(buildRequest(p720, {}, caps))).toBe(false);
+    // Shown as it is: the preset is the size chosen.
+    const size = nodeOptions('video', caps, false, p720.params).params['megapixels'];
+    expect(size && paramValue(p720.params, 'megapixels', size)).toBe('p720');
+    expect(size?.options[0]).toEqual({ value: 'p720', label: '1280 × 720', note: '720p 1280x720 (native)' });
+    // A shape chosen moves it to a custom size near the preset's.
+    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'p720', aspect: '16:9' } }), {}, caps))).toMatchObject({ preset: 'custom', width: 1280, height: 736 });
+    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'p720', megapixels: 2 } }), {}, caps))).toMatchObject({ preset: 'custom', width: 1920, height: 1088 });
+  });
+
+  it("asks for a size equal to a named preset by its name, so Studio can tell its time, unless passes or looks are set", () => {
+    const native = { seed: 7, megapixels: 0.98 };
+    expect(paramsOf(buildRequest(video({ params: native }), {}, caps))).toEqual({ ...base, preset: 'native', width: undefined, height: undefined });
+    expect(paramsOf(buildRequest(video({ params: { ...native, steps: 8 } }), {}, caps))).toMatchObject({ preset: 'custom', width: 1344, height: 768, steps: 8 });
+    // p720's first picture is 1280 × 736: Studio crops it, so 1280 × 736 stays a custom size.
+    expect(paramsOf(buildRequest(video({ params: { seed: 7, megapixels: 0.9 } }), {}, caps))).toMatchObject({ preset: 'custom', width: 1280, height: 736 });
+  });
+
+  it("runs a stored size Studio's lower limits no longer take at the largest that fits, and says so", () => {
+    const lower = { ...caps, state: { ...caps.state, custom: { sides: [256, 2048] as [number, number], pixels: 1600 * 1000, steps: [1, 50] as [number, number] } } };
+    const built = buildRequest(video({ params: { seed: 7, megapixels: 2 } }), {}, lower);
+    expect(paramsOf(built)).toMatchObject({ preset: 'custom', width: 1664, height: 928 });
+    expect(sizeNote(lower, { megapixels: 2 })).toBe("Studio's limit is lower now: using 1.5 MP");
+    expect(sizeNote(caps, { megapixels: 2 })).toBeNull();
+    const one = (with2: typeof caps) => inputsHash(flow([node('v', 'video', { params: { megapixels: 2 } })]), 'v', with2);
+    expect(one(lower)).not.toBe(one(caps));
+    expect(one(caps)).toBe(inputsHash(flow([node('v', 'video', { params: { megapixels: 2 } })]), 'v'));
+  });
+
+  it("falls back to Studio's named presets without custom sizes", () => {
+    const old = capabilitiesSchema.parse({ ...caps, state: { ...caps.state, custom: 'unreadable' } });
+    expect(old.state.custom).toBeUndefined();
+    expect(Object.keys(nodeOptions('video', old).params)).toEqual(['quality', 'preset', 'seconds']);
+    expect(paramsOf(buildRequest(video(), {}, old))).toEqual({ ...base, preset: 'small', width: undefined, height: undefined });
+    expect(paramsOf(buildRequest(video({ params: { seed: 7, preset: 'native', megapixels: 2 } }), {}, old))).toMatchObject({ preset: 'native' });
+    expect(sizeNote(old, {})).toBe('Studio offers no custom sizes now: using its named sizes');
+  });
+
+  it('clears passes set by hand when the engine changes', () => {
+    expect(withParam('video', { quality: 'fh8', steps: 8, seed: 1 }, 'quality', 'fh4')).toEqual({ quality: 'fh4', seed: 1 });
+    expect(withParam('video', { quality: 'fh8', steps: 8 }, 'quality', 'fh8')).toEqual({ quality: 'fh8', steps: 8 });
+    expect(withParam('video', { quality: 'fh8', steps: 8 }, 'seconds', 10)).toEqual({ quality: 'fh8', steps: 8, seconds: 10 });
+    expect(withParam('music', { engine: 'a', steps: 30 }, 'engine', 'b')).toEqual({ engine: 'b', steps: 30 });
+  });
+
+  it("gives Studio's estimate the named preset a plain clip runs at, and nothing for a custom one", () => {
+    const inputs = { first: false, references: 0, media: false };
+    expect(estimateBody(caps, video({ params: { megapixels: 0.4 } }), inputs)).toEqual({
+      kind: 'video', preset: 'small', quality: 'fh8', seconds: 5, text_only: true, referenced: false, ref_media: false, references: 0,
+    });
+    expect(estimateBody(caps, video(), inputs)).toBeNull();
+    expect(estimateBody(caps, video({ params: { megapixels: 0.4 }, looks: [{ id: 'vh5tape-vhs', strength: 1 }] }), inputs)).toBeNull();
+    expect(estimateBody(caps, video({ params: { megapixels: 0.4 } }), { first: true, references: 0, media: false })?.['text_only']).toBe(false);
   });
 
   it('sends a first and a last frame', () => {

@@ -1,4 +1,4 @@
-import type { PortType } from '@spark-flow/core';
+import { inputPort, type NodeType, type PortType } from '@spark-flow/core';
 import { BaseEdge, getBezierPath, type ConnectionLineComponentProps, type EdgeProps } from '@xyflow/react';
 import type { CanvasEdge, CanvasNode } from '../flow/convert';
 import { handleType } from './catalog';
@@ -19,6 +19,13 @@ export function TypedEdge({ id, data, selected, sourceX, sourceY, targetX, targe
 }
 
 export const edgeComponents = { typed: TypedEdge };
+
+// What an edge connects, in words: "Connection from Text to Image, prompt". `nodes`: each node's name and type by id.
+export function edgeLabel(edge: CanvasEdge, nodes: ReadonlyMap<string, { name: string; type: NodeType }>): string {
+  const to = nodes.get(edge.target);
+  const port = to && inputPort(to.type, edge.targetHandle ?? '')?.label.toLowerCase();
+  return `Connection from ${nodes.get(edge.source)?.name ?? 'a node'} to ${to?.name ?? 'a node'}${port ? `, ${port}` : ''}`;
+}
 
 // The edge being dragged: its type's colour, dashed and grey over a handle that refuses it.
 export function ConnectionLine({ fromX, fromY, toX, toY, fromPosition, toPosition, fromNode, fromHandle, connectionStatus }: ConnectionLineComponentProps<CanvasNode>) {

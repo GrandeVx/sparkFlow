@@ -97,6 +97,8 @@ describe('edit model notice', () => {
     expect(editModelNotice(withH3, { image_model: h3ImageModel })).toBe('MiniMax H3 Image cannot edit pictures; this run uses Qwen 2.1 Turbo');
     expect(editModelNotice(withH3, { image_model: 'qwen' })).toBeNull();
     expect(editModelNotice(withH3, {})).toBeNull();
+    // A model no longer installed: the edit runs Qwen too, and says why.
+    expect(editModelNotice(withH3, { image_model: 'flux3k-fast' })).toBe('flux3k-fast is not installed in Studio; this run uses Qwen 2.1 Turbo');
     // Without pictures the chosen model runs again.
     expect(paramValue({ image_model: h3ImageModel }, 'image_model', nodeOptions('image', withH3, false).params['image_model'])).toBe(h3ImageModel);
   });

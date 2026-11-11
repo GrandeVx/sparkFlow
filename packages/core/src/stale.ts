@@ -2,6 +2,8 @@ import type { Flow } from './flow';
 import { compositionKey } from './composition';
 import { resolveInputs, selectedGeneration } from './inputs';
 import { runInputs } from './mentions';
+import type { Capabilities } from './studio';
+import { sizeFallback } from './videoParams';
 
 // cyrb53: a fast 53-bit string hash. Not cryptographic; it tells two inputs apart, which is all a stale marker needs.
 function hash(text: string): string {
@@ -20,7 +22,9 @@ function hash(text: string): string {
 // What a run of `nodeId` would be made from now, as its adapter sees it: its type, its prompt with mentions written
 // out (so renaming a mentioned node counts), its params and looks, and what each port gets, in order. A changed upstream output
 // (another take selected, new text) changes it; the same output connected again by a new edge does not.
-export function inputsHash(flow: Flow, nodeId: string): string {
+// With `caps`, a Video node that runs at a smaller size than its own, Studio's limits being lower now, counts that
+// size too.
+export function inputsHash(flow: Flow, nodeId: string, caps?: Capabilities): string {
   const { node, inputs } = runInputs(flow, nodeId);
   if (node === undefined) return '';
   // An export: what it would be made of, so an equal export is not out of date (a reordered edge list, a disconnected
@@ -30,13 +34,14 @@ export function inputsHash(flow: Flow, nodeId: string): string {
   const ports = Object.entries(inputs).toSorted(([a], [b]) => a.localeCompare(b));
   // Looks only when there are some, so the outputs of nodes without them stay up to date.
   const looks = node.looks === undefined || node.looks.length === 0 ? [] : [node.looks];
-  return hash(JSON.stringify([node.type, node.prompt, params, ports, ...looks]));
+  const fallback = caps && node.type === 'video' ? sizeFallback(caps, node.params) : null;
+  return hash(JSON.stringify([node.type, node.prompt, params, ports, ...looks, ...(fallback === null ? [] : [{ fallback }])]));
 }
 
 // Whether the node's output was made from something other than what it would be made from now. False for a node
 // with no output, or whose output predates the hash.
-export function isStale(flow: Flow, nodeId: string): boolean {
+export function isStale(flow: Flow, nodeId: string, caps?: Capabilities): boolean {
   const node = flow.nodes.find((one) => one.id === nodeId);
   const made = node === undefined ? undefined : selectedGeneration(node)?.inputsHash;
-  return made !== undefined && made !== inputsHash(flow, nodeId);
+  return made !== undefined && made !== inputsHash(flow, nodeId, caps);
 }

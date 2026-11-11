@@ -1,4 +1,4 @@
-import { studioStateSchema } from '@spark-flow/core';
+import { lookRecipes, studioLoraGroupsSchema, studioLoraSchema, studioLorasSchema, studioRenderStateSchema, studioStateSchema } from '@spark-flow/core';
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app';
 import { loadConfig } from './config';
@@ -12,6 +12,21 @@ describe.skipIf(process.env.STUDIO_LIVE !== '1')('live Studio', () => {
     expect(res.status).toBe(200);
     const state = studioStateSchema.parse(await res.json());
     expect(state.version).not.toBe('');
+  });
+
+  it('GET /api/loras parses every recipe, and offers looks for a clip', async () => {
+    const res = await app.request('/api/loras');
+    expect(res.status).toBe(200);
+    const raw: unknown = await res.json();
+    const loras = studioLorasSchema.parse(raw);
+    // None is dropped as unreadable.
+    expect(Array.isArray(raw) && loras.length === raw.length).toBe(true);
+    expect(loras.every((one) => studioLoraSchema.safeParse(one).success)).toBe(true);
+    const state = studioRenderStateSchema.parse(await (await app.request('/api/state')).json());
+    const groups = studioLoraGroupsSchema.parse(await (await app.request('/api/loras/groups')).json());
+    expect(groups.length).toBeGreaterThan(0);
+    const offered = lookRecipes({ state, edit: { ready: true, why: '', models: [], pictures: 0, base: false }, loras });
+    expect(offered.every((one) => (one.target ?? 'video') === 'video' && ['text', 'first-last'].includes(one.needs))).toBe(true);
   });
 
   it('GET /api/events yields a telemetry event within 10 s', async () => {

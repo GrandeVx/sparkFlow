@@ -26,13 +26,16 @@ export function videoSizeFits(custom: Capabilities['state']['custom'], width: nu
 }
 
 // "1.0", "0.98".
-const megapixelText = (megapixels: number) => (Number.isInteger(megapixels * 10) ? megapixels.toFixed(1) : String(megapixels));
+export const megapixelText = (megapixels: number) => (Number.isInteger(megapixels * 10) ? megapixels.toFixed(1) : String(megapixels));
 
-// The sizes of `aspect` Studio takes, by megapixels: "1.5 MP · 1664 × 928".
+// The sizes of `aspect` Studio takes, by megapixels: "1.5 MP · 1664 × 928". A step that rounds to the same pixels
+// as the one before (0.98 and 1.0 at 1:1) is left out.
 export function videoSizes(aspect: string, custom: Capabilities['state']['custom']): Choice[] {
-  return videoMegapixels.flatMap((megapixels) => {
+  return videoMegapixels.flatMap((megapixels, index) => {
     const { width, height } = videoSize(aspect, megapixels);
-    return videoSizeFits(custom, width, height) ? [{ value: megapixels, label: `${megapixelText(megapixels)} MP · ${width} × ${height}` }] : [];
+    const before = index > 0 ? videoSize(aspect, videoMegapixels[index - 1] ?? 0) : undefined;
+    const repeated = before?.width === width && before.height === height;
+    return videoSizeFits(custom, width, height) && !repeated ? [{ value: megapixels, label: `${megapixelText(megapixels)} MP · ${width} × ${height}` }] : [];
   });
 }
 

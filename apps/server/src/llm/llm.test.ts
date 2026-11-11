@@ -151,7 +151,7 @@ describe('LLM client', () => {
       { unit: 'qwen38-flash-supervisor.service' },
     ]);
     expect(loadProviders(path.join(import.meta.dirname, '../../../../deploy/llm-providers.spark.json'))).toMatchObject([
-      { id: 'qwen38', unit: 'qwen38-flash-supervisor.service', start: ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'restart', 'qwen38-flash-supervisor.service'] },
+      { id: 'qwen38', start: ['/usr/bin/docker', 'start', 'qwen38-flash-next-tf-fp4-ab'], stop: ['/usr/bin/docker', 'stop', '-t', '30', 'qwen38-flash-next-tf-fp4-ab'] },
     ]);
     expect((await commands({ start: ['/bin/true'], stop: ['/bin/false', 'x'], startTimeoutSec: 60 }))()).toMatchObject([
       { start: ['/bin/true'], stop: ['/bin/false', 'x'], startTimeoutSec: 60 },

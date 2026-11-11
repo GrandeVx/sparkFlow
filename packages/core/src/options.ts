@@ -151,20 +151,30 @@ function params(type: NodeType, caps: Capabilities, editing: boolean, chosen: Pa
     case 'upscale':
       return upscaleParams(caps, chosen);
     case 'video': {
-      // A node from before sizes were chosen by shape keeps its preset's size until another is chosen.
-      const preset = state.presets[String(chosen['preset'])];
-      const legacy = preset ? presetSize(preset.size) : { aspect: '16:9', megapixels: defaultMegapixels };
+      const qualities = spec(Object.entries(state.qualities).map(quality));
+      const seconds = spec(Object.keys(state.durations).map((one) => ({ value: Number(one), label: `${one}s` })));
+      const named = Object.entries(state.presets).map(([value, preset]) => ({
+        value,
+        label: `${preset.size[0]} × ${preset.size[1]}`,
+        note: preset.label,
+      }));
+      // Without custom sizes, Studio's named presets (see sizeNote, videoParams.ts).
+      if (state.custom === undefined) return { quality: qualities, preset: spec(named), seconds };
+      // A node from before sizes were chosen by shape keeps its named preset, offered first and sent as it is, until
+      // a shape or another size is chosen.
+      const stored = state.presets[String(chosen['preset'])];
+      const kept = chosen['aspect'] === undefined ? named.filter((option) => option.value === chosen['preset']) : [];
+      const mapped = stored ? presetSize(stored.size) : { aspect: '16:9', megapixels: defaultMegapixels };
       const aspects = videoAspects.map((value) => ({ value, label: value }));
-      const aspect = paramValue(chosen, 'aspect', { options: aspects, default: legacy.aspect });
-      const sizes = videoSizes(String(aspect), state.custom);
-      // The largest size up to the node's own megapixels (or 1.0 MP) that Studio takes, else the smallest.
-      const fitting = sizes.filter((size) => Number(size.value) <= legacy.megapixels).at(-1) ?? sizes[0];
-      return {
-        quality: spec(Object.entries(state.qualities).map(quality)),
-        aspect: { options: aspects, default: legacy.aspect },
-        megapixels: { options: sizes, default: fitting?.value ?? null },
-        seconds: spec(Object.keys(state.durations).map((seconds) => ({ value: Number(seconds), label: `${seconds}s` }))),
-      };
+      const aspect = { options: aspects, default: mapped.aspect };
+      const sizes = videoSizes(String(paramValue(chosen, 'aspect', aspect)), state.custom);
+      // The largest size Studio takes up to the node's own megapixels (or its preset's, or 1.0 MP), else the smallest.
+      const own = chosen['megapixels'];
+      const target = typeof own === 'number' ? own : mapped.megapixels;
+      const fitting = sizes.filter((size) => Number(size.value) <= target).at(-1) ?? sizes[0];
+      const [preset] = kept;
+      const megapixels = { options: [...kept, ...sizes], default: preset && own === undefined ? preset.value : (fitting?.value ?? null) };
+      return { quality: qualities, aspect, megapixels, seconds };
     }
     case 'music': {
       const music = caps.music;
@@ -249,8 +259,19 @@ export function editModelNotice(caps: Capabilities, chosen: Params): string | nu
   const own = caps.state.image_models.find((model) => model.id === chosen['image_model']);
   const spec = params('image', caps, true, chosen)['image_model'];
   const used = spec?.options.find((option) => option.value === paramValue(chosen, 'image_model', spec));
-  if (own === undefined || used === undefined || used.value === own.id) return null;
-  return `${own.label} cannot edit pictures; this run uses ${used.label}`;
+  const asked = chosen['image_model'];
+  if (typeof asked !== 'string' || used === undefined || used.value === asked) return null;
+  return own === undefined
+    ? `${asked} is not installed in Studio; this run uses ${used.label}`
+    : `${own.label} cannot edit pictures; this run uses ${used.label}`;
+}
+
+// The node's params with `key` set to `value`. A Video node's engine brings its own passes: a change of engine
+// clears the passes set by hand, as Studio's own page does.
+export function withParam(type: NodeType, chosen: Params, key: string, value: string | number | boolean): Record<string, string | number | boolean> {
+  const cleared = type === 'video' && key === 'quality' && chosen['quality'] !== value;
+  const rest = Object.fromEntries(Object.entries(chosen).filter(([name]) => !(cleared && name === 'steps')));
+  return { ...rest, [key]: value };
 }
 
 // The params a node of `type` offers, and its multi-input limits, from Studio's capabilities.

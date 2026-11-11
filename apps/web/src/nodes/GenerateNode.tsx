@@ -1,6 +1,7 @@
 import {
   editModelNotice,
   engineSteps,
+  estimateBody,
   lookProblems,
   lookRecipes,
   modelCatalogue,
@@ -9,12 +10,13 @@ import {
   outputType,
   paramValue,
   promptPort,
+  sizeNote,
   type FlowNode,
   type MediaAsset,
 } from '@spark-flow/core';
 import type { NodeProps } from '@xyflow/react';
 import { Volume2, VolumeX } from 'lucide-react';
-import { useCapabilities, useDiscover } from '../api/studio';
+import { useCapabilities, useDiscover, useEstimate } from '../api/studio';
 import { nodeCatalog } from '../canvas/catalog';
 import { useCanvas } from '../canvas/store';
 import type { CanvasNode } from '../flow/convert';
@@ -85,9 +87,13 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const notices = caps
     ? [
         ...(editing ? [editModelNotice(caps, data.params)].filter((one) => one !== null) : []),
+        ...(type === 'video' ? [sizeNote(caps, data.params)].filter((one) => one !== null) : []),
         ...(type === 'video' ? lookProblems(looks, caps, { first: count('first') > 0, last: count('last') > 0, references }) : []),
       ]
     : [];
+  // Studio's time for the clip, when it measured one for such a clip (a named size, no passes set, no looks).
+  const refMedia = count('refVideos', 'refAudios') > 0;
+  const seconds = useEstimate(caps && type === 'video' ? estimateBody(caps, node, { first: count('first') > 0, references, media: refMedia }) : null);
 
   const bar = (
     <ParamsBar id={id} params={data.params} specs={specs} catalogue={catalogue} asset={run.running ? undefined : media}>
@@ -95,6 +101,9 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
         <LengthControl id={id} params={data.params} spec={{ ...steps, default: engineSteps(caps, data.params, references > 0) }} name="steps" label="Steps" unit="steps" />
       )}
       {type === 'video' && <LooksPicker id={id} looks={looks} recipes={recipes} />}
+      {typeof seconds === 'number' && (
+        <span className="px-2 text-[13px] text-fg-subtle">about {Math.max(1, Math.round(seconds / 60))} min</span>
+      )}
       {options && <SamplingControl id={id} params={data.params} ranges={ranges} title="More settings" />}
       {refVideos && (
         <Tooltip label={sound ? 'Reference videos give their sound too' : "Reference videos' sound is left out"}>

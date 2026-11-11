@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { deleteSelection } from './deletion';
+import { openEdgeMenu } from './EdgeMenu';
 import { openNodeMenu } from './nodeActions';
 import { useCanvas } from './store';
 
@@ -12,8 +13,16 @@ export function onCanvas(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('.react-flow') !== null && target.closest(controls) === null;
 }
 
-// The menu of the one selected node, beside it: what right-click opens, from the keyboard.
-function openSelectedMenu(): boolean {
+// The menu of the focused edge, at its middle, or of the one selected node, beside it: what right-click opens, from
+// the keyboard.
+function openSelectedMenu(target: EventTarget | null): boolean {
+  const edge = target instanceof Element ? target.closest<SVGGElement>('.react-flow__edge') : null;
+  const id = edge?.dataset['id'];
+  if (edge && id) {
+    const box = edge.getBoundingClientRect();
+    openEdgeMenu(id, box.left + box.width / 2, box.top + box.height / 2);
+    return true;
+  }
   const selected = useCanvas.getState().nodes.filter((node) => node.selected);
   const [only] = selected;
   if (selected.length !== 1 || only === undefined) return false;
@@ -24,7 +33,7 @@ function openSelectedMenu(): boolean {
 }
 
 // Delete, duplicate, undo and redo for the graph; V and H for the tools; the context menu key or Shift+F10 for the
-// selected node's menu.
+// focused edge's or the selected node's menu.
 export function useShortcuts() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -33,7 +42,7 @@ export function useShortcuts() {
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
       if (key === 'contextmenu' || (event.shiftKey && key === 'f10')) {
-        if (!openSelectedMenu()) return;
+        if (!openSelectedMenu(event.target)) return;
       } else if (key === 'delete' || key === 'backspace') deleteSelection();
       else if (mod && key === 'd') canvas.duplicateSelection();
       else if (mod && key === 'z') (event.shiftKey ? canvas.redo : canvas.undo)();

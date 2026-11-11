@@ -38,21 +38,11 @@ pnpm --filter @spark-flow/web build  # writes apps/web/dist
 sudo install -m 0644 -o root -g root deploy/spark-flow.env.example /etc/spark-flow.env
 sudo nano /etc/spark-flow.env
 
-# 5. The LLM's Start and Stop (skip to leave them out: then remove `start`, `stop`, `startTimeoutSec` and `unit` from
-#    deploy/llm-providers.spark.json). Start is `systemctl restart` of the supervisor: a oneshot with
-#    RemainAfterExit=yes and a no-op ExecStop stays "active" after a stop, so `start` would do nothing. Stop is a
-#    root oneshot unit running stop.sh, so no script runs inside Spark Flow's service. Check the comment in
-#    qwen38-flash-stop.service about Environment= lines first.
-#    ascentgx10 is in the docker group, which is already root-equivalent here: the sudoers rule only keeps the
-#    service from widening that.
-sudo install -m 0644 -o root -g root deploy/qwen38-flash-stop.service /etc/systemd/system/qwen38-flash-stop.service
-sudo systemctl daemon-reload
-sudo install -m 0440 -o root -g root deploy/spark-flow.sudoers /etc/sudoers.d/spark-flow
-sudo visudo -c
-sudo -u ascentgx10 sudo -n -l /usr/bin/systemctl restart qwen38-flash-supervisor.service   # prints it: allowed
-sudo -u ascentgx10 sudo -n -l /usr/bin/systemctl start qwen38-flash-stop.service           # prints it: allowed
-
-# 6. The service
+# 5. The LLM's Start and Stop: the provider file runs `docker start` / `docker stop` on the container the user
+#    already uses (qwen38-flash-next-tf-fp4-ab, FP4 weights). ascentgx10 is in the docker group, so no sudo rule is
+#    needed; to leave the controls out, remove `start`, `stop` and `startTimeoutSec` from the file.
+sudo install -m 0644 -o root -g root deploy/llm-providers.spark.json /etc/spark-flow-llm.json
+#    and set LLM_PROVIDERS_FILE=/etc/spark-flow-llm.json in /etc/spark-flow.env.
 sudo install -m 0644 -o root -g root deploy/spark-flow.service /etc/systemd/system/spark-flow.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now spark-flow
@@ -65,7 +55,7 @@ systemctl status spark-flow --no-pager
 journalctl -u spark-flow -n 50 --no-pager                 # "spark-flow server on http://<HOST>:7880 ... serving ..."
 curl -s http://gx10-spark:7880/health                      # {"version":"0.0.0","studio":{"reachable":true,...}}
 curl -s http://gx10-spark:7880/app-api/llm/providers       # qwen38 with "service":{"state":...}
-systemctl show -p ActiveState --value qwen38-flash-supervisor.service   # what the server reads for its state
+docker ps --filter name=qwen38-flash-next-tf-fp4-ab   # the LLM container
 curl -sI http://gx10-spark:7880/flows | head -1            # HTTP/1.1 200 OK (the app's page)
 ```
 
@@ -97,6 +87,6 @@ To remove the service entirely (Studio and the LLM are untouched; data stays in 
 
 ```sh
 sudo systemctl disable --now spark-flow
-sudo rm /etc/systemd/system/spark-flow.service /etc/systemd/system/qwen38-flash-stop.service /etc/spark-flow.env /etc/sudoers.d/spark-flow
+sudo rm /etc/systemd/system/spark-flow.service /etc/spark-flow.env /etc/spark-flow-llm.json
 sudo systemctl daemon-reload
 ```

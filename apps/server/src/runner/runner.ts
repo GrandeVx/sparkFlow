@@ -340,7 +340,7 @@ export function createRunner({
       title: `${(node.name || node.type).slice(0, 80)} · sf-${mark}`,
       request: built.request,
       at: now(),
-      inputsHash: inputsHash(flow, nodeId),
+      inputsHash: inputsHash(flow, nodeId, caps),
       ...(chainId === undefined ? {} : { chain: chainId }),
     };
     const claimed = await store.update(flowId, (current) => ({

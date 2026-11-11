@@ -1,12 +1,14 @@
-import { lookProblems, lorasParam } from '../looks';
+import { lookProblems, lorasParam, sameEnds } from '../looks';
 import { nodeOptions } from '../options';
-import { videoSize } from '../videoSize';
+import { clipSize } from '../videoParams';
 import { choose, pathsOf, promptOf, rangeValue, seedOf, settle, type Adapter } from './shared';
 
 // A `video` job (app/server.py build() and references()): text to video, from a first and/or last frame, or from
 // references (MiniMax H3 Ref2VA). Studio refuses references with a first or last frame, and reference audio alone.
-// The size is always the node's own (`preset: "custom"` with `width` and `height`, app/server.py custom()); `steps`
-// only when set, else the engine's passes. Looks go as `loras`.
+// The size is the node's own (`preset: "custom"` with `width` and `height`, app/server.py custom()) or a named preset
+// (see clipSize); `steps` only when set, else the engine's passes. Looks go as `loras`; a look made to end on the
+// frame it starts from, given a first frame only, asks Studio for it again as the last (`last_same`, app/server.py
+// build()).
 export const videoAdapter: Adapter = (node, inputs, caps) => {
   const { state } = caps;
   const prompt = promptOf(node, inputs);
@@ -36,26 +38,27 @@ export const videoAdapter: Adapter = (node, inputs, caps) => {
     ...lookProblems(looks, caps, { first: image !== undefined, last: last !== undefined, references: references.length + videos.length + audios.length }),
   ];
   const { params, ranges } = nodeOptions('video', caps, false, node.params);
+  const steps = rangeValue(node, 'steps', ranges['steps']);
   const values = {
-    aspect: choose(node, 'aspect', params['aspect']),
-    megapixels: choose(node, 'megapixels', params['megapixels']),
+    size: clipSize(caps, node.params, steps === undefined && looks.length === 0),
     quality: choose(node, 'quality', params['quality']),
     seconds: choose(node, 'seconds', params['seconds']),
-    steps: rangeValue(node, 'steps', ranges['steps']),
+    steps,
     seed: seedOf(node),
   };
-  return settle(values, errors, ({ aspect, megapixels, steps, ...chosen }) => ({
+  const lastSame = image !== undefined && last === undefined && sameEnds(looks, caps);
+  return settle(values, errors, ({ size, steps: passes, ...chosen }) => ({
     kind: 'video',
     params: {
       prompt,
       ...chosen,
-      preset: 'custom',
-      ...videoSize(String(aspect), Number(megapixels)),
-      ...(steps === undefined ? {} : { steps }),
+      ...size,
+      ...(passes === undefined ? {} : { steps: passes }),
       ...(looks.length > 0 ? { loras: lorasParam(looks, caps) } : {}),
       preview: true,
       ...(image === undefined ? {} : { image }),
       ...(last === undefined ? {} : { last_image: last }),
+      ...(lastSame ? { last_same: true } : {}),
       ...(references.length > 0 ? { references } : {}),
       ...(videos.length > 0 ? { reference_videos: videos } : {}),
       // The videos' own sound is a reference too, numbered before the audio clips (see mentions.ts).

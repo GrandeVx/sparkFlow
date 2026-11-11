@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildRequest } from './adapters';
 import { caps, edge, flow, node, pictureNode } from './fixtures';
 import { lookProblems, lookRecipes, lorasParam, strengthLimits, type Look } from './looks';
+import { flowSchema } from './flow';
 import { inputsHash } from './stale';
 import { studioLorasSchema } from './studio';
 
@@ -33,15 +34,31 @@ describe('looks', () => {
     expect(lookProblems([{ id: 'turnaround', strength: 1 }], caps, plain)).toEqual(['turnaround is not a look Studio offers now']);
   });
 
-  it('needs a first and a last frame and no references for a first-and-last look', () => {
+  it('needs a first and a last frame and no references for a first-and-last look; one that ends where it starts, a first', () => {
     const orbit = [{ id: 'orbit-360', strength: 1 }];
-    expect(lookProblems(orbit, caps, { first: true, last: false, references: 0 })).toEqual([
-      '360° Orbit needs a first and a last frame, the same picture for both, and no references',
+    expect(lookProblems(orbit, caps, { first: false, last: false, references: 0 })).toEqual([
+      '360° Orbit needs a first frame (it ends on the same picture) and no references',
     ]);
+    expect(lookProblems(orbit, caps, { first: true, last: false, references: 0 })).toEqual([]);
+    expect(lookProblems([{ id: 'transformation', strength: 1 }], caps, { first: true, last: false, references: 0 })).toHaveLength(1);
     expect(lookProblems([{ id: 'transformation', strength: 1 }], caps, { first: true, last: true, references: 1 })).toEqual([
       'Transformation needs a first and a last frame and no references',
     ]);
     expect(lookProblems(orbit, caps, { first: true, last: true, references: 0 })).toEqual([]);
+  });
+
+  it("says once that Studio's looks could not be read, and refuses only for that", () => {
+    const unread = { ...caps, loras: undefined };
+    expect(lookProblems([{ id: 'vh5tape-vhs', strength: 1 }, { id: 'orbit-360', strength: 1 }], unread, plain)).toEqual(["Could not read Studio's looks"]);
+    expect(lookProblems([], unread, plain)).toEqual([]);
+    expect(buildRequest(video([{ id: 'vh5tape-vhs', strength: 1 }]), {}, unread)).toEqual({ ok: false, errors: ["Could not read Studio's looks"] });
+  });
+
+  it('refuses the same look twice, in the rules and in a stored flow', () => {
+    const twice = [{ id: 'vh5tape-vhs', strength: 1 }, { id: 'vh5tape-vhs', strength: 0.8 }];
+    expect(lookProblems(twice, caps, plain)).toEqual(['VH5 Tape (VHS) is added twice']);
+    expect(flowSchema.safeParse(flow([node('v', 'video', { looks: twice })])).success).toBe(false);
+    expect(flowSchema.safeParse(flow([node('v', 'video', { looks: twice.slice(0, 1) })])).success).toBe(true);
   });
 
   it('takes at most 4', () => {
@@ -57,12 +74,14 @@ describe('looks', () => {
     expect(lorasParam(looks, caps)).toEqual([{ id: 'vh5tape-vhs', strength: 0.8, style: 'Light wear' }, { id: 'realism-people', strength: 1 }]);
     const built = buildRequest(video(looks), {}, caps);
     expect(built.ok && built.request.params['loras']).toEqual(lorasParam(looks, caps));
-    expect(buildRequest(video([{ id: 'orbit-360', strength: 1 }]), { first: pic('a.png') }, caps)).toEqual({
-      ok: false,
-      errors: ['360° Orbit needs a first and a last frame, the same picture for both, and no references'],
-    });
-    const orbit = buildRequest(video([{ id: 'orbit-360', strength: 1 }]), { first: pic('a.png'), last: pic('a.png') }, caps);
-    expect(orbit.ok && orbit.request.params).toMatchObject({ image: 'a.png', last_image: 'a.png', loras: [{ id: 'orbit-360', strength: 1 }] });
+    // app/server.py build(): `last_same` makes the first frame the last too.
+    const orbit = buildRequest(video([{ id: 'orbit-360', strength: 1 }]), { first: pic('a.png') }, caps);
+    expect(orbit.ok && orbit.request.params).toMatchObject({ image: 'a.png', last_same: true, loras: [{ id: 'orbit-360', strength: 1 }] });
+    const both = buildRequest(video([{ id: 'orbit-360', strength: 1 }]), { first: pic('a.png'), last: pic('b.png') }, caps);
+    expect(both.ok && both.request.params).toMatchObject({ image: 'a.png', last_image: 'b.png' });
+    expect(both.ok && 'last_same' in both.request.params).toBe(false);
+    const morph = buildRequest(video([{ id: 'transformation', strength: 1 }]), { first: pic('a.png') }, caps);
+    expect(morph).toEqual({ ok: false, errors: ['Transformation needs a first and a last frame and no references'] });
     const none = buildRequest(video([]), {}, caps);
     expect(none.ok && 'loras' in none.request.params).toBe(false);
   });

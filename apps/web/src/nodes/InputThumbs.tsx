@@ -1,33 +1,28 @@
-import { nodeOutput, type MediaAsset } from '@spark-flow/core';
 import { X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { fileUrl } from '../api/studio';
 import { portBg, portIcon } from '../canvas/catalog';
 import { useCanvas } from '../canvas/store';
-import { toFlowNode } from '../flow/convert';
 import { Tooltip } from '../ui/Tooltip';
+import { connectedInputs } from './connected';
 
 const tile = 'size-8 rounded-md border-[1.5px] border-white/80 object-cover shadow-float';
 
 // Each connection into a node, as a small thumbnail over its media, clear of a player's controls: the picture or clip
-// it brings, or its port's icon (text, sound, nothing yet). Hovering or focusing one shows a control removing it.
+// it brings, or its port's icon (text, sound, nothing yet). Hovering or focusing one (or, without hover, always)
+// shows a control removing it.
 export function InputThumbs({ nodeId }: { nodeId: string }) {
   const edges = useCanvas(useShallow((state) => state.edges.filter((edge) => edge.target === nodeId)));
-  const sources = useCanvas(useShallow((state) => edges.map((edge) => state.nodes.find((node) => node.id === edge.source))));
+  const nodes = useCanvas(useShallow((state) => state.nodes.filter((node) => node.id === nodeId || edges.some((edge) => edge.source === node.id))));
   const removeEdges = useCanvas((state) => state.removeEdges);
-  if (edges.length === 0) return null;
+  const inputs = connectedInputs(nodeId, edges, nodes);
+  if (inputs.length === 0) return null;
   return (
     <div className="pointer-events-none absolute top-2.5 left-2.5 flex max-w-[70%] flex-wrap gap-1.5">
-      {edges.map((edge, index) => {
-        const source = sources[index];
-        const type = edge.data?.type ?? 'text';
-        const asset = source
-          ? nodeOutput(toFlowNode(source)).find((one): one is MediaAsset => one.type === type && (one.type === 'image' || one.type === 'video'))
-          : undefined;
+      {inputs.map(({ edge, type, asset, label }) => {
         const Icon = portIcon[type];
-        const name = source?.data.name ?? 'input';
         return (
-          <div key={edge.id} className="group/thumb pointer-events-auto relative">
+          <div key={edge} className="group/thumb pointer-events-auto relative">
             {asset?.type === 'image' ? (
               <img src={fileUrl(asset.path)} alt="" loading="lazy" decoding="async" draggable={false} className={tile} />
             ) : asset?.type === 'video' ? (
@@ -37,12 +32,12 @@ export function InputThumbs({ nodeId }: { nodeId: string }) {
                 <Icon className="size-3.5" strokeWidth={2} />
               </span>
             )}
-            <Tooltip label={`Disconnect ${name}`}>
+            <Tooltip label={label}>
               <button
                 type="button"
-                aria-label={`Disconnect ${name}`}
-                onClick={() => removeEdges([edge.id])}
-                className="nodrag absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-raised text-fg opacity-0 shadow-float ring-1 ring-line-strong group-hover/thumb:opacity-100 hover:bg-hover focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none"
+                aria-label={label}
+                onClick={() => removeEdges([edge])}
+                className="nodrag absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-raised text-fg opacity-0 shadow-float ring-1 ring-line-strong group-hover/thumb:opacity-100 hover:bg-hover focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none [@media(hover:none)]:opacity-100"
               >
                 <X className="size-2.5" strokeWidth={2.5} />
               </button>

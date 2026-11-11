@@ -84,7 +84,7 @@ export function LookChips({ id, looks, recipes }: { id: string; looks: readonly 
     <div className="flex flex-wrap gap-1.5 px-4 pb-3">
       {looks.map((look, index) => (
         <LookChip
-          key={look.id}
+          key={`${look.id}-${index}`}
           look={look}
           recipe={recipes.find((one) => one.id === look.id)}
           onChange={(changed) => set(looks.map((one, at) => (at === index ? changed : one)))}

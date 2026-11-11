@@ -15,4 +15,5 @@ export * from './nodes';
 export * from './options';
 export * from './stale';
 export * from './studio';
+export * from './videoParams';
 export * from './videoSize';

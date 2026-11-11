@@ -53,7 +53,7 @@ describe('canvas store', () => {
     expect(canvas().edges).toEqual([]);
   });
 
-  it('removes one connection as an undo step, by its control or as the selected edge', () => {
+  it('removes one connection as an undo step, by id or as the selected edge', () => {
     const [only] = canvas().edges;
     canvas().removeEdges([only?.id ?? '']);
     expect(canvas().edges).toEqual([]);

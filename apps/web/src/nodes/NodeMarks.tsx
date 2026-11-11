@@ -1,4 +1,5 @@
 import { Check, CircleAlert, CircleSlash, Clock, LoaderCircle, SkipForward, type LucideIcon } from 'lucide-react';
+import { useCapabilities } from '../api/studio';
 import { useCanvas } from '../canvas/store';
 import type { StepView } from '../run/chainView';
 import { useChain } from '../run/useChain';
@@ -6,7 +7,10 @@ import { Tooltip } from '../ui/Tooltip';
 import { staleNodes } from './stale';
 
 // Whether the node's output was made from other inputs than it has now (see staleNodes).
-const useStale = (id: string) => useCanvas((state) => staleNodes(state).has(id));
+const useStale = (id: string) => {
+  const caps = useCapabilities();
+  return useCanvas((state) => staleNodes(state, caps).has(id));
+};
 
 // A small dot beside the name of a node whose output is out of date.
 export function StaleMarker({ id }: { id: string }) {

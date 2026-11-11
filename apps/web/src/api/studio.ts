@@ -136,6 +136,22 @@ export const useStorage = () =>
     refetchInterval: 60_000,
   });
 
+// How long Studio expects a clip to take, in seconds, for `body` (see core's estimateBody); null when it measured
+// none, undefined until it answers or without a body.
+export function useEstimate(body: Record<string, string | number | boolean> | null): number | null | undefined {
+  return useQuery({
+    queryKey: ['studio', 'estimate', body],
+    queryFn: async () => {
+      const res = await fetch('/api/estimate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error(`/api/estimate failed (${res.status})`);
+      return z.looseObject({ seconds: z.number().positive().nullish().catch(null) }).parse(await res.json()).seconds ?? null;
+    },
+    enabled: body !== null,
+    staleTime: 5 * 60_000,
+    retry: false,
+  }).data;
+}
+
 // The LoRA hub's groups, which the looks picker shows; undefined until Studio answers.
 export const useLoraGroups = () =>
   useQuery({ queryKey: ['studio', 'lora-groups'], queryFn: async () => studioLoraGroupsSchema.parse(await get('/api/loras/groups')), staleTime: 5 * 60_000 }).data;

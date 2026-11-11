@@ -1,4 +1,4 @@
-import { paramValue, type Catalogue, type MediaAsset, type ParamSpec } from '@spark-flow/core';
+import { paramValue, withParam, type Catalogue, type MediaAsset, type ParamSpec } from '@spark-flow/core';
 import { Download, Ellipsis, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { fileUrl } from '../api/studio';
@@ -18,6 +18,7 @@ const paramLabels: Record<string, string> = {
   image_model: 'Model',
   quality: 'Engine',
   aspect: 'Aspect',
+  preset: 'Size',
   seconds: 'Duration',
   size: 'Size',
   engine: 'Engine',
@@ -43,7 +44,8 @@ type Props = {
 // The compact bar under a selected node: model, params, then node actions.
 export function ParamsBar({ id, params, specs, catalogue, asset, children }: Props) {
   const updateNode = useCanvas((state) => state.updateNode);
-  const set = (key: string, value: Value) => updateNode(id, { params: { ...params, [key]: value } });
+  const type = useCanvas((state) => state.nodes.find((node) => node.id === id)?.type);
+  const set = (key: string, value: Value) => updateNode(id, { params: type ? withParam(type, params, key, value) : { ...params, [key]: value } });
   const model = catalogue ? specs[catalogue.param] : undefined;
   const entries = Object.entries(specs).filter(([key]) => key !== catalogue?.param);
   const before = Boolean(catalogue && model) || entries.length > 0 || Boolean(children);
