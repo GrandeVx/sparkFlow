@@ -10,6 +10,7 @@ import {
   resolveInputs,
   runInputs,
   type Built,
+  type Capabilities,
   type ComposeBody,
   type Flow,
   type FlowNode,
@@ -76,8 +77,10 @@ type RunnerOptions = {
   studioBlocked?: () => Promise<string | null>;
   // What a flow is called in studioActivity's words: `The flow "Fox"` unless said otherwise (a library entry's).
   named?: (flow: Flow) => string;
-  // Makes a Composition's sound once its export is done (mix.ts). Absent: such a run ends in an error.
+  // Makes a Composition's sound once its export is done (mix.ts). Absent: such a run ends in an error. `discard`
+  // removes a mix no node took.
   mix?: Mixer;
+  discard?: (path: string) => Promise<void>;
   // Puts our own files (a mixed Composition) in Studio, by path (own.ts). Absent: they are sent as they are.
   toStudio?: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>;
 };
@@ -106,6 +109,7 @@ export function createRunner({
   studioBlocked = async () => null,
   named = (flow) => `The flow "${flow.name}"`,
   mix,
+  discard = async () => undefined,
   toStudio = async () => new Map(),
 }: RunnerOptions): Runner {
   // Job ids and submit tokens being followed, so each is followed once.
@@ -205,11 +209,15 @@ export function createRunner({
     }
   }
 
-  // A server stopping leaves the pendingJob as it is: the next start makes the mix again.
+  // A server stopping leaves the pendingJob as it is: the next start makes the mix again. Nothing is made for a node
+  // that no longer waits for this mix (cancelled after a restart, before this ran), and a mix made for one that moved
+  // on meanwhile is removed.
   async function mixNow(flowId: string, nodeId: string, pending: PendingJob): Promise<void> {
     const { mixing: exported } = pending;
     const { mix: wanted } = pending.request;
     if (exported === undefined || wanted === undefined) return;
+    const waiting = nodeIn(await store.get(flowId), nodeId)?.pendingJob;
+    if (waiting?.jobId !== pending.jobId || waiting.mixing !== exported) return;
     const controller = new AbortController();
     mixes.set(pending.jobId, controller);
     const made = mix === undefined
@@ -224,7 +232,11 @@ export function createRunner({
           : generation(pending.jobId, pending.request, 'error', [], errorText(error));
       },
     ).finally(() => mixes.delete(pending.jobId));
-    if (signal?.aborted !== true) await record(flowId, nodeId, pending, ended);
+    if (signal?.aborted === true) return;
+    await record(flowId, nodeId, pending, ended);
+    const [file] = ended.assets.flatMap((asset) => (asset.type === 'video' ? [asset.path] : []));
+    const taken = nodeIn(await store.get(flowId), nodeId)?.generations.some((one) => one.id === pending.jobId && one.assets.some((asset) => asset.type === 'video' && asset.path === file));
+    if (file !== undefined && taken !== true) await discard(file).catch((error: unknown) => console.error(`[runner] removing ${file} failed:`, error));
   }
 
   // LLM requests being answered, by our job id, with their provider: aborting one cancels it.
@@ -335,7 +347,7 @@ export function createRunner({
   // not marked as running yet), our own files as their copies in Studio (`copies`). One Studio cannot read carries
   // Studio's reason, which the adapter reports.
   const probing = limiter(4);
-  async function buildComposition(flow: Flow, node: FlowNode, copies: ReadonlyMap<string, string>) {
+  async function buildComposition(flow: Flow, node: FlowNode, copies: ReadonlyMap<string, string>, caps: Capabilities) {
     const { edges } = resolveInputs(flow, node.id);
     const paths = [...new Set(edges.flatMap((edge) => edge.assets).flatMap((asset) => (asset.type === 'text' ? [] : [asset.path])))];
     const probes = await Promise.all(
@@ -347,7 +359,7 @@ export function createRunner({
         return [path, probe] as const;
       }),
     );
-    return buildCompositionRequest(node, edges, Object.fromEntries(probes));
+    return buildCompositionRequest(node, edges, Object.fromEntries(probes), caps);
   }
 
   // A Video node with Character or Place references: once the request is valid, Studio writes its prompt. Studio's
@@ -467,7 +479,7 @@ export function createRunner({
     if (copies instanceof Error) return fail(502, copies.message);
     const made =
       node.type === 'composition'
-        ? await buildComposition(flow, node, copies)
+        ? await buildComposition(flow, node, copies, caps)
         : await composed(buildRequest(seeded, inputs, caps), composeBody(flow, nodeId, caps));
     if ('status' in made) return made;
     if (!made.ok) return fail(400, made.errors.join('; '));

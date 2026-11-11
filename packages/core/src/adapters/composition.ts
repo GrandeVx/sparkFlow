@@ -1,9 +1,9 @@
-import { clipSound, clipSpan, compositionClips, compositionTracks, exportSize, exportSizes } from '../composition';
+import { clipSound, clipSpan, compositionClips, compositionTracks, duckDepth, exportSize, exportSizes, isSong, trackLevel } from '../composition';
 import type { FlowNode } from '../flow';
 import type { ResolvedEdge } from '../inputs';
 import type { Mix } from '../mix';
 import { paramValue } from '../options';
-import type { StudioProbe } from '../studio';
+import type { Capabilities, StudioProbe } from '../studio';
 import type { Built } from './shared';
 
 // The frame rate Studio's export is made at.
@@ -13,11 +13,12 @@ const frameRate = 24;
 // the size chosen. `probes`: what Studio's ffprobe says of each clip and sound, by path, or why it could not say.
 // Studio's ffmpeg graph reads every clip's sound, so a clip without one (or not known to have one) is refused here,
 // before it would fail there. With audio tracks, or the clips' sound lowered or muted, the request carries a `mix`,
-// which our server makes once the export is done (it is not sent to Studio).
+// which our server makes once the export is done (it is not sent to Studio); `caps` gives Studio's song levels.
 export function buildCompositionRequest(
   node: FlowNode,
   edges: readonly ResolvedEdge[],
   probes: Readonly<Record<string, StudioProbe | Error | undefined>>,
+  caps: Capabilities,
 ): Built {
   const known = (path: string | undefined) => {
     const probe = path === undefined ? undefined : probes[path];
@@ -51,9 +52,11 @@ export function buildCompositionRequest(
     tracks: tracks.flatMap((track) => {
       const duration = known(track.path)?.duration;
       if (track.mute || track.path === undefined || duration == null) return [];
-      const { path, start, db, fadeIn, fadeOut } = track;
-      return [{ path, start, ...clipSpan(track, duration), db, fadeIn, fadeOut }];
+      const { path, start, fadeIn, fadeOut } = track;
+      const song = isSong(track.from);
+      return [{ path, start, ...clipSpan(track, duration), db: trackLevel(track, song, caps), fadeIn, fadeOut, duck: song }];
     }),
+    duckDb: duckDepth(caps),
   };
   return {
     ok: true,

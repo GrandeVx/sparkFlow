@@ -21,7 +21,7 @@ describe('studio client', () => {
 
   it("never sends an export's mix, which our server makes, and uploads a file of ours as a form", async () => {
     const { client, calls } = stub((req) => Response.json(req.url.endsWith('/api/upload') ? { path: 'uploads/1a2b3c.mp4' } : { id: 'job-1' }));
-    const mix = { clips: { db: 0, mute: true }, tracks: [] };
+    const mix = { clips: { db: 0, mute: true }, tracks: [], duckDb: 12 };
     await client.submit({ kind: 'export', params: { width: 1920 }, mix }, 't');
     expect(await calls[0]?.json()).toEqual({ kind: 'export', params: { width: 1920 }, title: 't' });
     expect(await client.upload(new Blob(['mp4']), 'mix-abc.mp4')).toBe('uploads/1a2b3c.mp4');

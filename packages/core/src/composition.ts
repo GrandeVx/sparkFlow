@@ -3,7 +3,7 @@ import type { FlowNode } from './flow';
 import type { ResolvedEdge } from './inputs';
 import { levelRange } from './mix';
 import { paramValue, type ParamSpec } from './options';
-import type { StudioProbe } from './studio';
+import type { Capabilities, StudioProbe } from './studio';
 
 type Params = FlowNode['params'];
 
@@ -82,14 +82,15 @@ export function compositionClips(node: FlowNode, edges: readonly ResolvedEdge[])
 }
 
 // An audio track on a Composition node's timeline, from an upstream node's sound: laid from `start` seconds on the
-// timeline, its part from `in` to `out` (null: to its end), at `db`, faded in and out over `fadeIn` and `fadeOut`
-// seconds. Kept as the node's param `track:<id>`, one JSON text, so a track disconnected and connected again comes back.
+// timeline, its part from `in` to `out` (null: to its end), at `db` (null: its source's default, trackLevel), faded
+// in and out over `fadeIn` and `fadeOut` seconds. Kept as the node's param `track:<id>`, one JSON text, so a track
+// disconnected and connected again comes back.
 const level = z.number().min(levelRange.min).max(levelRange.max);
 const trackSchema = z.object({
   start: z.number().min(0).catch(0),
   in: z.number().min(0).catch(0),
   out: z.number().min(0).nullable().catch(null),
-  db: level.catch(0),
+  db: level.nullable().catch(null),
   mute: z.boolean().catch(false),
   fadeIn: z.number().min(0).catch(0),
   fadeOut: z.number().min(0).catch(0),
@@ -105,11 +106,25 @@ function parsed(text: unknown): unknown {
   }
 }
 
-// The track of upstream node `node`: as the node keeps it, or at the start, whole, at 0 dB.
-export function audioTrack(params: Params, node: string): TrackEdit {
+// The track of upstream node `node`: as the node keeps it, or at the start, whole, at its source's level. A `song`
+// (a Music node's take) keeps the level a Composition set for its one song before it took several tracks (`music_db`).
+export function audioTrack(params: Params, node: string, song = false): TrackEdit {
   const kept = z.record(z.string(), z.unknown()).catch({}).parse(parsed(params[trackKey(node)]));
-  return { ...trackSchema.parse(kept), node };
+  const track = trackSchema.parse(kept);
+  const before = song ? level.safeParse(params['music_db']).data : undefined;
+  return { ...track, db: track.db ?? before ?? null, node };
 }
+
+// Studio's levels for a song laid under a clip (app/music.py MUSIC_DB, DUCK_DB), where it does not say its own.
+const studioMusicDb = -10;
+const studioDuckDb = 12;
+export const isSong = (from: FlowNode) => from.type === 'music';
+// A track's level in dB: its own, or its source's default, Studio's song level for a song and 0 dB for any other.
+export function trackLevel(track: TrackEdit, song: boolean, caps: Capabilities | undefined): number {
+  return track.db ?? (song ? (caps?.music?.music_db ?? studioMusicDb) : 0);
+}
+// How far a song is lowered under the other sounds, in dB.
+export const duckDepth = (caps: Capabilities | undefined): number => caps?.music?.duck_db ?? studioDuckDb;
 
 export function withAudioTrack(params: Params, { node, ...track }: TrackEdit): Params {
   return { ...params, [trackKey(node)]: JSON.stringify(track) };
@@ -127,7 +142,7 @@ export function compositionTracks(node: FlowNode, edges: readonly ResolvedEdge[]
   return edges
     .filter((edge) => edge.port === 'soundtrack')
     .map((edge) => ({
-      ...audioTrack(node.params, edge.from.id),
+      ...audioTrack(node.params, edge.from.id, isSong(edge.from)),
       from: edge.from,
       path: edge.assets.flatMap((asset) => (asset.type === 'audio' ? [asset.path] : []))[0],
     }));
@@ -154,7 +169,7 @@ export function exportSize(size: ParamSpec['default'], first: StudioProbe | unde
 }
 
 // What an export of `node` is made from, as far as the flow says: its clips in order with their trims, its size, the
-// clips' own sound and its audio tracks (in no order: they are mixed). A clip's length is Studio's, not the flow's,
+// clips' own sound and its audio tracks (in no order: they are mixed; a level left to its default as such). A clip's length is Studio's, not the flow's,
 // so a trim to exactly the clip's end still reads as a trim (the timeline stores none: clipEdits.ts trimmed()).
 export function compositionKey(node: FlowNode, edges: readonly ResolvedEdge[]): unknown {
   const clips = compositionClips(node, edges).map((clip) => [clip.path ?? null, Math.max(clip.in, 0), clip.out]);

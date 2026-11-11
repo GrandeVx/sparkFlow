@@ -7,7 +7,8 @@ import { flowRoutes } from './flows/routes';
 import type { FlowStore } from './flows/store';
 import { requestGuard } from './guard';
 import { health } from './health';
-import { mediaFiles } from './media';
+import type { CommandRunner } from './llm/command';
+import { mediaFiles, mediaProbe } from './media';
 import { libraryRoutes } from './library/routes';
 import type { EntryStore } from './library/store';
 import type { Workshop } from './library/workshop';
@@ -24,7 +25,8 @@ type AppOptions = {
   allowedHosts: readonly string[];
   fetch?: typeof fetch;
   // Flow storage and the runner; left out by tests of the proxy alone.
-  flows?: { store: FlowStore; runner: Runner };
+  // `deleted`: told when a flow or a generation is deleted.
+  flows?: { store: FlowStore; runner: Runner; deleted?: () => void };
   // The library of characters and places, and the making of their pictures.
   library?: { characters: EntryStore<Character>; places: EntryStore<Place>; workshop: Workshop };
   llm?: LlmClient;
@@ -34,15 +36,16 @@ type AppOptions = {
   comfy?: ComfyClient;
   // The built web app, served for every path that is not the API's; none in dev, where Vite serves it.
   webDir?: string | undefined;
-  // Our own files (a mixed Composition), served at /app-api/media/<name>.
-  mediaDir?: string;
+  // Our own files (a mixed Composition, an engine's clip), served at /app-api/media/<name>, and what ffprobe says of
+  // one at /app-api/media/<name>/probe (`run` runs it).
+  media?: { dir: string; run: CommandRunner };
 };
 
-export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, webDir, mediaDir }: AppOptions): Hono {
+export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, webDir, media }: AppOptions): Hono {
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
-  if (flows) app.route('/app-api/flows', flowRoutes(flows.store, flows.runner));
+  if (flows) app.route('/app-api/flows', flowRoutes(flows.store, flows.runner, flows.deleted));
   if (library) {
     app.route('/app-api/characters', libraryRoutes('character', library.characters, characterSchema, library.workshop));
     app.route('/app-api/places', libraryRoutes('place', library.places, placeSchema, library.workshop));
@@ -50,7 +53,10 @@ export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flo
   if (llm) app.route('/app-api/llm', llmRoutes(llm, llmServices));
   if (comfy && llmServices) app.route('/app-api/engines', engineRoutes(comfy, llmServices));
   app.post('/app-api/memory/release', memoryRelease(studioUrl, fetchFn));
-  if (mediaDir !== undefined) app.get('/app-api/media/:name', mediaFiles(mediaDir));
+  if (media !== undefined) {
+    app.get('/app-api/media/:name', mediaFiles(media.dir));
+    app.get('/app-api/media/:name/probe', mediaProbe(media.dir, media.run));
+  }
 
   const forward = studioProxy(studioUrl, fetchFn);
   for (const route of studioRoutes) {

@@ -1,13 +1,13 @@
-import { mixArgs, ownMediaPath, type Mix } from '@spark-flow/core';
+import { mixArgs, ownMediaName, ownMediaPath, uploadSuffixes, type Mix } from '@spark-flow/core';
 import { randomBytes } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
-import { Readable } from 'node:stream';
+import { join, resolve } from 'node:path';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream } from 'node:stream/web';
-import { z } from 'zod';
-import type { CommandResult, CommandRunner } from '../llm/command';
+import { ffprobe, ran } from '../ffprobe';
+import type { CommandRunner } from '../llm/command';
 
 // Makes the sound of a finished export at `exported` (a path in Studio's data folder) as `mix` says, and resolves with
 // the result's asset path (an own file, `@media/<name>`). Rejects with a reason a node can show; `signal` stops it.
@@ -20,73 +20,99 @@ type MixerOptions = {
   // in, never copied, and never seen half written).
   mediaDir: string;
   run: CommandRunner;
+  // For each download, and for each of ffprobe and ffmpeg.
   timeoutMs?: number;
+  // The most a download may weigh.
+  maxBytes?: number;
 };
 
-// What ffprobe says of the export: its streams (the picture's length, whether it has sound) and its length in all,
-// which is the sound's when that runs a little longer.
-const probedSchema = z.object({
-  format: z.looseObject({ duration: z.coerce.number().positive() }),
-  streams: z.array(z.looseObject({ codec_type: z.string(), duration: z.coerce.number().positive().optional().catch(undefined) })),
-});
-
-const jsonOf = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-};
-
-// ffmpeg's last lines, in one line: what went wrong, without the whole log.
-export function lastLines(output: string, count = 3): string {
-  const lines = output.split('\n').map((line) => line.trim()).filter(Boolean);
-  return lines.slice(-count).join(' / ').slice(-400);
+// A file is named in the work folder by its type's suffix, as Studio's upload knows them: never by what the path says.
+const suffixes = [...uploadSuffixes.video, ...uploadSuffixes.audio];
+function suffixOf(path: string): string {
+  const suffix = suffixes.find((one) => path.toLowerCase().endsWith(one));
+  if (suffix === undefined) throw new Error(`${path} is not a sound or a video the mix can read`);
+  return suffix;
 }
 
+const gigabytes = (bytes: number) => `${Math.round(bytes / 2 ** 30)} GB`;
+
 // A mix runs in our own process on the machine our server is on: the export and the sounds are downloaded through
-// Studio's `/files/` (as the page plays them), ffmpeg mixes them in a work folder that is removed in the end, and
-// the result is moved into the media folder under a new name.
-export function createMixer({ studioUrl, fetch: fetchFn, mediaDir: given, run, timeoutMs = 10 * 60_000 }: MixerOptions): Mixer {
+// Studio's `/files/` (as the page plays them; our own files are read where they are), ffmpeg mixes them in a work
+// folder that is removed in the end, and the result is moved into the media folder under a new name. The first
+// download to fail stops the others before the work folder goes.
+export function createMixer({ studioUrl, fetch: fetchFn, mediaDir: given, run, timeoutMs = 10 * 60_000, maxBytes = 2 * 2 ** 30 }: MixerOptions): Mixer {
   // ffmpeg runs in another folder (CommandRunner): every path it is given is absolute.
   const mediaDir = resolve(given);
-  const ran = async (argv: string[], signal: AbortSignal, what: string): Promise<CommandResult> => {
-    const result = await run(argv, timeoutMs, signal).catch((error: unknown) => {
-      const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
-      throw new Error(missing ? `${argv[0]} is not installed on the server` : `${what} could not start`, { cause: error });
-    });
-    if (signal.aborted) throw new Error(`${what} was stopped`);
-    if (result.timedOut) throw new Error(`${what} took longer than ${timeoutMs / 60_000} min and was stopped`);
-    if (result.code !== 0) throw new Error(`${what} failed: ${lastLines(result.output) || `exit code ${result.code}`}`);
-    return result;
-  };
 
   const download = async (path: string, file: string, signal: AbortSignal) => {
     const url = `${studioUrl}/files/${path.split('/').map(encodeURIComponent).join('/')}`;
-    const res = await fetchFn(url, { redirect: 'manual', signal });
-    if (!res.ok || res.body === null) throw new Error(`Studio answered ${res.status} for /files/${path}`);
-    await pipeline(Readable.fromWeb(res.body as ReadableStream<Uint8Array>), createWriteStream(file), { signal });
+    const timer = AbortSignal.timeout(timeoutMs);
+    const within = AbortSignal.any([signal, timer]);
+    try {
+      const res = await fetchFn(url, { redirect: 'manual', signal: within });
+      if (!res.ok || res.body === null) throw new Error(`Studio answered ${res.status} for /files/${path}`);
+      let bytes = 0;
+      const capped = new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          bytes += chunk.length;
+          done(bytes > maxBytes ? new Error(`/files/${path} is larger than ${gigabytes(maxBytes)}`) : null, chunk);
+        },
+      });
+      await pipeline(Readable.fromWeb(res.body as ReadableStream<Uint8Array>), capped, createWriteStream(file), { signal: within });
+    } catch (error) {
+      if (timer.aborted && !signal.aborted) throw new Error(`Downloading /files/${path} took longer than ${timeoutMs / 60_000} min`, { cause: error });
+      throw error;
+    }
   };
 
   return async (exported, mix, signal) => {
+    const stop = new AbortController();
+    const linked = AbortSignal.any([signal, stop.signal]);
     await mkdir(mediaDir, { recursive: true });
     const work = await mkdtemp(join(mediaDir, '.mix-'));
     try {
-      const video = join(work, 'export.mp4');
-      const tracks = mix.tracks.map((track, i) => join(work, `track-${i + 1}${extname(track.path).toLowerCase()}`));
-      await Promise.all([download(exported, video, signal), ...mix.tracks.map((track, i) => download(track.path, tracks[i] ?? '', signal))]);
-      const probed = await ran(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type,duration', '-of', 'json', video], signal, 'Reading the export');
-      const read = probedSchema.safeParse(jsonOf(probed.output));
-      if (!read.success) throw new Error('ffprobe could not read the length of the export');
-      const duration = read.data.streams.find((stream) => stream.codec_type === 'video')?.duration ?? read.data.format.duration;
-      const sound = read.data.streams.some((stream) => stream.codec_type === 'audio');
+      // An own file is read where it is; any other is downloaded into the work folder.
+      const local = (path: string, i: number) => {
+        const own = ownMediaName(path);
+        return own === null ? { path, file: join(work, `input-${i}${suffixOf(path)}`) } : { path: null, file: join(mediaDir, own) };
+      };
+      const inputs = [exported, ...mix.tracks.map((track) => track.path)].map(local);
+      const fetched = await Promise.allSettled(
+        inputs.flatMap(({ path, file }) =>
+          path === null
+            ? []
+            : [
+                download(path, file, linked).catch((error: unknown) => {
+                  stop.abort();
+                  throw error;
+                }),
+              ],
+        ),
+      );
+      if (signal.aborted) throw new Error('The audio mix was stopped');
+      // The first failure, not the downloads it stopped.
+      const errors: unknown[] = fetched.flatMap((one) => (one.status === 'rejected' ? [one.reason] : []));
+      if (errors.length > 0) throw errors.find((error) => !(error instanceof Error && error.name === 'AbortError')) ?? errors[0];
+      const [video, ...tracks] = inputs.map((input) => input.file);
+      const probe = await ffprobe(run, video ?? '', timeoutMs, linked);
+      const duration = probe.picture ?? probe.duration ?? null;
+      if (duration === null) throw new Error('ffprobe could not read the length of the export');
       const output = join(work, 'mixed.mp4');
-      await ran(mixArgs(mix, { video, tracks, output }, { duration, sound }), signal, 'The audio mix');
+      await ran(run, mixArgs(mix, { video: video ?? '', tracks, output }, { duration, sound: probe.sound === true }), timeoutMs, linked, 'The audio mix');
       const name = `mix-${randomBytes(6).toString('hex')}.mp4`;
       await rename(output, join(mediaDir, name));
       return ownMediaPath(name);
+    } catch (error) {
+      stop.abort();
+      throw error;
     } finally {
       await rm(work, { recursive: true, force: true }).catch((error: unknown) => console.error(`[mix] removing ${work} failed:`, error));
     }
   };
 }
+
+// Removes one of our own files (a mix whose node moved on before it was recorded).
+export const discarder = (mediaDir: string) => async (path: string) => {
+  const own = ownMediaName(path);
+  if (own !== null) await rm(join(resolve(mediaDir), own), { force: true });
+};

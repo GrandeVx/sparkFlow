@@ -3,6 +3,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from './app';
+import type { CommandRunner } from './llm/command';
+
+// A fake ffprobe: what it was asked, and a clip of 5.2 s with sound.
+let probed: string[][] = [];
+const run: CommandRunner = async (argv) => {
+  probed = [...probed, [...argv]];
+  const streams = [{ codec_type: 'video', width: 864, height: 480, duration: '5.2' }, { codec_type: 'audio' }];
+  return { code: 0, timedOut: false, output: JSON.stringify({ format: { duration: '5.21' }, streams }) };
+};
 
 let mediaDir = '';
 beforeAll(async () => {
@@ -14,7 +23,7 @@ beforeAll(async () => {
   await writeFile(path.join(base, 'secret.mp4'), 'secret');
 });
 
-const app = () => createApp({ studioUrl: 'http://studio.test', allowedHosts: ['localhost'], mediaDir });
+const app = () => createApp({ studioUrl: 'http://studio.test', allowedHosts: ['localhost'], media: { dir: mediaDir, run } });
 const get = (url: string, headers: Record<string, string> = {}) => app().request(url, { headers: { host: 'localhost', ...headers } });
 
 describe('our own media', () => {
@@ -34,5 +43,15 @@ describe('our own media', () => {
     for (const url of ['/app-api/media/..%2fsecret.mp4', '/app-api/media/.mix-abc', '/app-api/media/.mix-abc%2fmixed.mp4', '/app-api/media/mix-zzz.mp4', '/app-api/media/secret.txt']) {
       expect((await get(url)).status, url).toBe(404);
     }
+  });
+
+  it('probes a file of ours as Studio probes its own, and nothing else', async () => {
+    const res = await get('/app-api/media/mix-abc.mp4/probe');
+    expect(await res.json()).toEqual({ width: 864, height: 480, duration: 5.21, sound: true });
+    expect(probed.at(-1)?.at(-1)).toBe(path.join(mediaDir, 'mix-abc.mp4'));
+    for (const url of ['/app-api/media/mix-zzz.mp4/probe', '/app-api/media/..%2fsecret.mp4/probe', '/app-api/media/.mix-abc/probe']) {
+      expect((await get(url)).status, url).toBe(404);
+    }
+    expect(probed).toHaveLength(1);
   });
 });

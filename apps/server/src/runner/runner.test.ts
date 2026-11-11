@@ -39,8 +39,9 @@ function fakeStudio() {
     file: async (path) => ({ type: 'image/png', data: new TextEncoder().encode(`png:${path}`).buffer }),
     upload: async (_file, name) => `uploads/${name}`,
     // A clip named "silent" has no sound; one named "broken" is not media.
+    // Studio cannot read our own files where they are: only their copies.
     probe: async (path) => {
-      if (path.includes('broken')) throw new Error('the file is not readable media');
+      if (path.includes('broken') || path.startsWith('@media/')) throw new Error('the file is not readable media');
       return { width: 864, height: 480, duration: 5.2, sound: !path.includes('silent') };
     },
   };
@@ -454,7 +455,7 @@ describe('runner: ending', () => {
 describe('runner: a Composition with audio tracks', () => {
   const clip = node('a', 'upload', { name: 'Clip a', asset: { type: 'video', path: 'uploads/a.mp4' } });
   const voice = node('s', 'upload', { name: 'Voice', asset: { type: 'audio', path: 'voice/s.wav' } });
-  const mixed = { clips: { db: 0, mute: false }, tracks: [{ path: 'voice/s.wav', start: 0, in: 0, out: 5.2, db: 0, fadeIn: 0, fadeOut: 0 }] };
+  const mixed = { clips: { db: 0, mute: false }, tracks: [{ path: 'voice/s.wav', start: 0, in: 0, out: 5.2, db: 0, fadeIn: 0, fadeOut: 0, duck: false }], duckDb: 12 };
   // A mixer that holds each mix until it is let go, or stopped, and says what it was asked.
   function fakeMixer() {
     const asked: { exported: string; mix: Mix }[] = [];
@@ -532,5 +533,38 @@ describe('runner: a Composition with audio tracks', () => {
     expect(studio.sent[0]?.params['clips']).toEqual([{ path: 'uploads/copy-of-mix-abc.mp4', in: 0, out: 5.2, duration: 5.2 }]);
     expect(await runner.run(flowId, 'u')).toMatchObject({ status: 202 });
     expect(studio.sent[1]?.params['video']).toBe('uploads/copy-of-mix-abc.mp4');
+    // Without the copy, Studio is asked of our own path, and cannot read it.
+    await seed([mixedClip, node('c', 'composition')], [edge('m', 'c', 'clips')]);
+    expect(await runnerOf().run(flowId, 'c')).toMatchObject({ status: 400, body: { error: "Studio could not read Mixed's clip: the file is not readable media" } });
+  });
+
+  it('does not mix for a run cancelled after a restart, and removes a mix its node no longer waits for', async () => {
+    const first = fakeMixer();
+    const before = new AbortController();
+    await runnerOf({ mix: first.mix, signal: before.signal }).run(flowId, 'c');
+    exportDone();
+    await vi.waitFor(() => expect(first.asked).toHaveLength(1));
+    before.abort();
+    await sleep(10);
+    // Cancelled from a runner that is not mixing it: recorded as cancelled, and a runner re-attaching mixes nothing.
+    expect(await runnerOf().cancel(flowId, 'c')).toEqual({ status: 202, body: { job: 'job-1' } });
+    expect((await nodeOf('c'))?.generations[0]?.status).toBe('cancelled');
+    const after = fakeMixer();
+    const pending = { jobId: 'job-1', request: { kind: 'export', params: {}, mix: mixed }, submittedAt: new Date().toISOString(), mixing: 'exports/job-1.mp4' };
+    const late = createRunner({ store, studio: studio.client, pollMs: 1, signal: stopped.signal, mix: after.mix });
+    await late.reattach();
+    await sleep(10);
+    expect(after.asked).toEqual([]);
+
+    // A mix that ends after its node moved on (here: its run settled elsewhere) is removed.
+    const discarded: string[] = [];
+    const third = fakeMixer();
+    await store.update(flowId, (flow) => ({ ...flow, nodes: flow.nodes.map((one) => (one.id === 'c' ? { ...one, pendingJob: pending } : one)) }));
+    await runnerOf({ mix: third.mix, discard: async (path) => void discarded.push(path) }).reattach();
+    await vi.waitFor(() => expect(third.asked).toHaveLength(1));
+    await store.update(flowId, (flow) => ({ ...flow, nodes: flow.nodes.map((one) => (one.id === 'c' ? { ...one, pendingJob: undefined } : one)) }));
+    third.finish('@media/mix-late.mp4');
+    await vi.waitFor(() => expect(discarded).toEqual(['@media/mix-late.mp4']));
+    expect((await nodeOf('c'))?.generations).toHaveLength(1);
   });
 });

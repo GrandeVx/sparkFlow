@@ -12,11 +12,12 @@ import { createEntryStore } from './library/store';
 import { createWorkshop, entryNamed } from './library/workshop';
 import { llmClient, loadServices } from './llm/client';
 import { commandRunner, runCommand } from './llm/command';
-import { createMixer } from './runner/mix';
+import { createMixer, discarder } from './runner/mix';
 import { ownUploader } from './runner/own';
 import { createRunner } from './runner/runner';
 import { createServices } from './services/service';
 import { studioClient } from './studio-client';
+import { sweepMedia } from './sweep';
 
 // A config the server cannot start with exits with 78 (EX_CONFIG): systemd does not restart it (see deploy/).
 const EX_CONFIG = 78;
@@ -39,9 +40,10 @@ function start() {
   const mediaDir = path.join(config.dataDir, 'media');
   mkdirSync(mediaDir, { recursive: true });
   const comfy = comfyClient(file.video, fetch, mediaDir);
-  const mix = createMixer({ studioUrl: config.studioUrl, fetch, mediaDir, run: commandRunner(10_000, process.env['PATH']) });
+  const media = commandRunner(10_000, process.env['PATH']);
+  const mix = createMixer({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
   const toStudio = ownUploader(studio.upload, mediaDir);
-  const runner = createRunner({ store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, mix, toStudio });
+  const runner = createRunner({ store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, mix, discard: discarder(mediaDir), toStudio });
   // The library's pictures: their own flows (one per entry, under <DATA_DIR>/library) and runner, sharing the store
   // and so its locks.
   const pictures = createFlowStore(path.join(config.dataDir, 'library'));
@@ -64,8 +66,15 @@ function start() {
     runs,
     run: runCommand,
   });
-  const app = createApp({ ...config, flows: { store, runner }, library, llm, llmServices: services, comfy, mediaDir });
-  return { config, app, runners: [runner, pictureRunner] };
+  // Our own files nothing names any more go once a flow or a generation is deleted (see sweep.ts).
+  const sweep = (atStart = false) =>
+    sweepMedia({ dataDir: config.dataDir, mediaDir, atStart }).then(
+      (removed) => removed.length > 0 && console.info(`[media] removed ${removed.length} unused file(s): ${removed.join(', ')}`),
+      (error: unknown) => console.error('[media] sweeping the media folder failed:', error),
+    );
+  const deleted = () => void sweep();
+  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmServices: services, comfy, media: { dir: mediaDir, run: media } });
+  return { config, app, runners: [runner, pictureRunner], sweep };
 }
 
 let started: ReturnType<typeof start>;
@@ -75,7 +84,7 @@ try {
   console.error(`[server] cannot start: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(EX_CONFIG);
 }
-const { config, app, runners } = started;
+const { config, app, runners, sweep } = started;
 
 // requestTimeout 0: uploads up to 512 MB over Tailscale can outlast Node's 300 s default.
 const server = serve(
@@ -90,9 +99,12 @@ server.on('error', (error) => {
   process.exit(1);
 });
 
-for (const runner of runners) {
-  runner.reattach().catch((error: unknown) => console.error('[runner] re-attaching to pending jobs failed:', error));
-}
+// What a stop left half made goes before any run is picked up again: a stop does not wait for a mix's clean-up.
+void sweep(true).then(() => {
+  for (const runner of runners) {
+    runner.reattach().catch((error: unknown) => console.error('[runner] re-attaching to pending jobs failed:', error));
+  }
+});
 
 // Stops taking connections, lets requests in flight end, and cuts what is left after GRACE_MS. Runs, chains and
 // pending jobs are in the flow files: the next start picks them up.

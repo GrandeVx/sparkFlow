@@ -6,7 +6,8 @@ import { Waveform } from '../audio/Waveform';
 import { formatTime, shownLength, trackDragged, trackKeyed, type Gesture } from './clipEdits';
 import { LaneLevel } from './LaneLevel';
 
-export type TimelineTrack = { edit: TrackEdit; name: string; path: string | undefined; duration: number | undefined };
+// `db`: the level it plays at, its own or its source's default.
+export type TimelineTrack = { edit: TrackEdit; db: number; name: string; path: string | undefined; duration: number | undefined };
 
 // The drag under way: what it does, from where, at what scale, and the track as it would be if let go now.
 type Drag = { gesture: Gesture; x: number; perPx: number; start: TrackEdit; draft: TrackEdit };
@@ -15,8 +16,9 @@ const noSeek = () => undefined;
 
 // One audio track under the video track, `scale` seconds wide: a block from its start, as long as the part that
 // plays, with its waveform. Dragging the block moves it along the timeline, dragging its edges trims it; the arrow
-// keys do the same. What runs past the end of the video is cut, as in the export. Its level beside it.
-export function AudioLane({ track, scale, describedBy, onChange }: { track: TimelineTrack; scale: number; describedBy: string; onChange: (edit: TrackEdit) => void }) {
+// keys do the same; it cannot start past the video's end (`end`). What runs past the end is cut, as in the export.
+// Its level beside it.
+export function AudioLane({ track, scale, end, describedBy, onChange }: { track: TimelineTrack; scale: number; end: number; describedBy: string; onChange: (edit: TrackEdit) => void }) {
   const lane = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const { name, path, duration } = track;
@@ -34,7 +36,7 @@ export function AudioLane({ track, scale, describedBy, onChange }: { track: Time
     setDrag({ gesture, x: event.clientX, perPx: scale / width, start: track.edit, draft: track.edit });
   };
   const onMove = useEffectEvent((event: globalThis.PointerEvent) => {
-    if (drag !== null) setDrag({ ...drag, draft: trackDragged(drag.start, duration, drag.gesture, (event.clientX - drag.x) * drag.perPx) });
+    if (drag !== null) setDrag({ ...drag, draft: trackDragged(drag.start, duration, drag.gesture, (event.clientX - drag.x) * drag.perPx, end) });
   });
   const onEnd = useEffectEvent(() => {
     if (drag === null) return;
@@ -57,7 +59,7 @@ export function AudioLane({ track, scale, describedBy, onChange }: { track: Time
   }, [dragging]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const next = trackKeyed(edit, duration, event);
+    const next = trackKeyed(edit, duration, event, end);
     if (next === null) return;
     event.preventDefault();
     event.stopPropagation();
@@ -106,7 +108,7 @@ export function AudioLane({ track, scale, describedBy, onChange }: { track: Time
           </button>
         </div>
       </div>
-      <LaneLevel name={name} level={edit} onChange={(level) => onChange({ ...edit, ...level })} />
+      <LaneLevel name={name} level={{ db: track.db, mute: edit.mute }} onChange={(level) => onChange({ ...edit, mute: level.mute, db: edit.db === null && level.db === track.db ? null : level.db })} />
     </div>
   );
 }

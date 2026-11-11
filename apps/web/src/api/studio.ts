@@ -116,15 +116,20 @@ export function useEngineJob(engineId: string | undefined, jobId: string | undef
 
 // Four probes at a time, whatever asks for them.
 const probing = limiter(4);
+const probeUrl = (path: string) => {
+  const own = ownMediaName(path);
+  return own === null ? `/api/probe?path=${encodeURIComponent(path)}` : `/app-api/media/${own}/probe`;
+};
 
 // What ffprobe says of each file, by path; a file not read yet, or that Studio cannot read, is absent. A path names
-// one file for good (Studio writes each output once), so the answer is kept. A path asked twice is read once.
+// one file for good (Studio writes each output once), so the answer is kept. A path asked twice is read once. Our
+// own files are probed by our server, as Studio cannot read them.
 export function useProbes(asked: readonly string[]): Record<string, StudioProbe> {
   const paths = [...new Set(asked)];
   return useQueries({
     queries: paths.map((path) => ({
       queryKey: ['studio', 'probe', path],
-      queryFn: () => probing(async () => studioProbeSchema.parse(await get(`/api/probe?path=${encodeURIComponent(path)}`))),
+      queryFn: () => probing(async () => studioProbeSchema.parse(await get(probeUrl(path)))),
       staleTime: Infinity,
       retry: false,
     })),

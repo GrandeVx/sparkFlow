@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildCompositionRequest } from './adapters';
 import { audioTrack, clipSpan, exportSizes, timeline, withAudioTrack, withClipsOf, withTimeline } from './composition';
-import { edge, flow, node, okGeneration } from './fixtures';
+import { caps, edge, flow, node, okGeneration } from './fixtures';
 import type { Edge, FlowNode } from './flow';
 import { resolveInputs } from './inputs';
 import { inputsHash } from './stale';
-import type { StudioProbe } from './studio';
+import { capabilitiesSchema, type StudioProbe } from './studio';
 
 const clip = (id: string) => node(id, 'upload', { asset: { type: 'video', path: `uploads/${id}.mp4` } });
 const song = node('m', 'music', { generations: [{ ...okGeneration('1111-001649-5537ee', [{ type: 'audio', path: 'music/1111-001649-5537ee.wav' }]), request: { kind: 'music', target: 'music', params: {} } }] });
@@ -15,10 +15,10 @@ const sound = (duration: number): StudioProbe => ({ width: null, height: null, d
 const probes = { 'uploads/a.mp4': probe(5.2), 'uploads/b.mp4': probe(8, { width: 1728, height: 960 }), 'music/1111-001649-5537ee.wav': sound(30), 'uploads/speech.wav': sound(4) };
 
 // A Composition node `c` with clips a and b connected in that edge order, and what else is given.
-function build(params: FlowNode['params'] = {}, extra: { nodes?: FlowNode[]; edges?: Edge[]; probes?: Record<string, StudioProbe | Error | undefined> } = {}) {
+function build(params: FlowNode['params'] = {}, extra: { nodes?: FlowNode[]; edges?: Edge[]; probes?: Record<string, StudioProbe | Error | undefined>; caps?: typeof caps } = {}) {
   const nodes = [clip('a'), clip('b'), song, speech, node('c', 'composition', { params }), ...(extra.nodes ?? [])];
   const edges = extra.edges ?? [edge('a', 'c', 'clips'), edge('b', 'c', 'clips')];
-  return buildCompositionRequest(nodes[4] as FlowNode, resolveInputs(flow(nodes, edges), 'c').edges, extra.probes ?? probes);
+  return buildCompositionRequest(nodes[4] as FlowNode, resolveInputs(flow(nodes, edges), 'c').edges, extra.probes ?? probes, extra.caps ?? caps);
 }
 const errorsOf = (built: ReturnType<typeof build>) => (built.ok ? [] : built.errors);
 
@@ -100,21 +100,36 @@ describe('composition adapter', () => {
     expect(built.ok && built.request.mix).toEqual({
       clips: { db: -6, mute: false },
       tracks: [
-        { path: 'music/1111-001649-5537ee.wav', start: 0, in: 0, out: 12, db: -12, fadeIn: 0, fadeOut: 0 },
-        { path: 'uploads/speech.wav', start: 2, in: 0.5, out: 4, db: -3, fadeIn: 0, fadeOut: 1 },
+        { path: 'music/1111-001649-5537ee.wav', start: 0, in: 0, out: 12, db: -12, fadeIn: 0, fadeOut: 0, duck: true },
+        { path: 'uploads/speech.wav', start: 2, in: 0.5, out: 4, db: -3, fadeIn: 0, fadeOut: 1, duck: false },
       ],
+      duckDb: 12,
     });
     const muted = build(withAudioTrack({ clip_mute: true }, { ...audioTrack({}, 'm'), mute: true }), { edges: edges.slice(0, 2) });
-    expect(muted.ok && muted.request.mix).toEqual({ clips: { db: 0, mute: true }, tracks: [] });
+    expect(muted.ok && muted.request.mix).toEqual({ clips: { db: 0, mute: true }, tracks: [], duckDb: 12 });
     // No track and the clips' sound as it is: Studio's export alone, as before.
     const plain = build({}, { edges: [edge('a', 'c', 'clips')] });
     expect(plain.ok && 'mix' in plain.request).toBe(false);
     expect(errorsOf(build({}, { edges, probes: { ...probes, 'uploads/speech.wav': new Error('not media') } }))).toEqual(["Studio could not read s's sound: not media"]);
   });
 
+  it("lays a song at Studio's song level unless the track says otherwise, and keeps the level set for the one song before", () => {
+    const edges = [edge('a', 'c', 'clips'), edge('m', 'c', 'soundtrack'), edge('s', 'c', 'soundtrack')];
+    const levels = (built: ReturnType<typeof build>) => (built.ok ? built.request.mix?.tracks.map((track) => track.db) : []);
+    // Studio's own when it says them, its defaults (-10 dB, ducked by 12) when it does not.
+    expect(levels(build({}, { edges }))).toEqual([-10, 0]);
+    const said = capabilitiesSchema.parse({ ...caps, music: { ...caps.music, music_db: -8, duck_db: 6 } });
+    const withSaid = build({}, { edges, caps: said });
+    expect(levels(withSaid)).toEqual([-8, 0]);
+    expect(withSaid.ok && withSaid.request.mix?.duckDb).toBe(6);
+    expect(levels(build({ music_db: -18 }, { edges }))).toEqual([-18, 0]);
+    expect(levels(build(withAudioTrack({ music_db: -18 }, { ...audioTrack({}, 'm', true), db: -4 }), { edges }))).toEqual([-4, 0]);
+    expect(audioTrack({ music_db: -18 }, 's')).toMatchObject({ db: null });
+  });
+
   it('reads a stored track leniently: a broken one is the default track', () => {
-    expect(audioTrack({ 'track:s': 'not json' }, 's')).toEqual({ node: 's', start: 0, in: 0, out: null, db: 0, mute: false, fadeIn: 0, fadeOut: 0 });
-    expect(audioTrack({ 'track:s': '{"start":3,"db":40}' }, 's')).toMatchObject({ start: 3, db: 0 });
+    expect(audioTrack({ 'track:s': 'not json' }, 's')).toEqual({ node: 's', start: 0, in: 0, out: null, db: null, mute: false, fadeIn: 0, fadeOut: 0 });
+    expect(audioTrack({ 'track:s': '{"start":3,"db":40}' }, 's')).toMatchObject({ start: 3, db: null });
     expect(withClipsOf({ 'track:s': '{}', 'track:gone': '{}' }, new Set(['s']))).toEqual({ 'track:s': '{}' });
   });
 

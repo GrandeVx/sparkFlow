@@ -68,5 +68,9 @@ describe('composition timeline', () => {
     expect(trackKeyed(track, 6, { key: 'ArrowRight', altKey: false, shiftKey: false })).toMatchObject({ start: 2.1 });
     expect(trackKeyed(track, 6, { key: 'ArrowLeft', altKey: true, shiftKey: false })).toMatchObject({ out: 5.9 });
     expect(trackKeyed(track, 6, { key: 'Enter', altKey: false, shiftKey: false })).toBeNull();
+    // Not started past the end of a 10 s timeline, less half a second, by a move or a trimmed start.
+    expect(trackDragged(track, 6, 'move', 20, 10)).toMatchObject({ start: 9.5 });
+    expect(trackDragged({ ...track, start: 9.4 }, 6, 'in', 2, 10)).toMatchObject({ start: 9.5, in: 1.1 });
+    expect(trackKeyed({ ...track, start: 9.5 }, 6, { key: 'ArrowRight', altKey: false, shiftKey: false }, 10)).toMatchObject({ start: 9.5 });
   });
 });

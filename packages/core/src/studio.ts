@@ -100,6 +100,10 @@ export const studioMusicStateSchema = z.looseObject({
   engine: z.string(),
   engine_names: z.record(z.string(), z.string()),
   engines: z.record(z.string(), studioMusicEngineSchema),
+  // How loud a song is laid under a clip, and how far it is lowered under dialogue, in dB (app/music.py MUSIC_DB,
+  // DUCK_DB): a Composition's song track starts at the first and is ducked by the second.
+  music_db: z.number().optional().catch(undefined),
+  duck_db: z.number().min(0).max(30).optional().catch(undefined),
 });
 export type StudioMusicState = z.infer<typeof studioMusicStateSchema>;
 

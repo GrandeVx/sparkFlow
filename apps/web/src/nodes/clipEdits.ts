@@ -86,22 +86,23 @@ export function keyed(
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
-// An audio track dragged `delta` seconds: moved along the timeline (not before its start), or trimmed at its start or
-// end (a sound whose length is not known yet is not trimmed). Its start moves with a trimmed start, so what still
-// plays stays where it was.
-export function trackDragged(track: TrackEdit, duration: number | undefined, gesture: Gesture, delta: number): TrackEdit {
-  if (gesture === 'move') return { ...track, start: round(Math.max(0, track.start + delta)) };
+// An audio track dragged `delta` seconds: moved along the timeline (not before its start, nor so late that less than
+// shortestClip of it is on a timeline `end` seconds long), or trimmed at its start or end (a sound whose length is
+// not known yet is not trimmed). Its start moves with a trimmed start, so what still plays stays where it was.
+export function trackDragged(track: TrackEdit, duration: number | undefined, gesture: Gesture, delta: number, end = Infinity): TrackEdit {
+  const latest = Math.max(0, end - shortestClip);
+  if (gesture === 'move') return { ...track, start: round(Math.min(latest, Math.max(0, track.start + delta))) };
   if (duration === undefined) return track;
   if (gesture === 'out') return trimmed(track, duration, 'out', delta);
   const before = clipSpan(track, duration).in;
-  const cut = trimmed(track, duration, 'in', Math.max(delta, -track.start));
+  const cut = trimmed(track, duration, 'in', Math.min(Math.max(delta, -track.start), Math.max(0, latest - track.start)));
   return { ...cut, start: round(Math.max(0, track.start + cut.in - before)) };
 }
 
 // An audio track after a key: Left and Right move it; with Alt (Option) they trim its end, with Alt and Shift its
 // start. Null for a key the lane leaves alone.
-export function trackKeyed(track: TrackEdit, duration: number | undefined, key: { key: string; altKey: boolean; shiftKey: boolean }): TrackEdit | null {
+export function trackKeyed(track: TrackEdit, duration: number | undefined, key: { key: string; altKey: boolean; shiftKey: boolean }, end = Infinity): TrackEdit | null {
   if (key.key !== 'ArrowLeft' && key.key !== 'ArrowRight') return null;
   const step = (key.key === 'ArrowLeft' ? -1 : 1) * keyStep;
-  return trackDragged(track, duration, key.altKey ? (key.shiftKey ? 'in' : 'out') : 'move', step);
+  return trackDragged(track, duration, key.altKey ? (key.shiftKey ? 'in' : 'out') : 'move', step, end);
 }

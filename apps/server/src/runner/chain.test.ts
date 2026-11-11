@@ -162,7 +162,7 @@ describe('run from here', () => {
     expect(exported?.request).toEqual({
       kind: 'export',
       params: { clips: [{ path: 'out/job-1.mp4', in: 0, out: 5, duration: 5 }], width: 1920, height: 1080 },
-      mix: { clips: { db: 0, mute: false }, tracks: [{ path: 'out/job-2.wav', start: 0, in: 0, out: 5, db: 0, fadeIn: 0, fadeOut: 0 }] },
+      mix: { clips: { db: 0, mute: false }, tracks: [{ path: 'out/job-2.wav', start: 0, in: 0, out: 5, db: -10, fadeIn: 0, fadeOut: 0, duck: true }], duckDb: 12 },
     });
     expect((await nodeOf('c'))?.selected).toBe(exported?.id);
     expect((await nodeOf('c'))?.generations.at(-1)?.assets).toEqual([{ type: 'video', path: '@media/mix-of-job-3.mp4' }]);

@@ -1,7 +1,7 @@
-import { audioTrack, exportSizes, nodeOutput, timeline, type MediaAsset } from '@spark-flow/core';
+import { audioTrack, exportSizes, nodeOutput, timeline, trackLevel, type MediaAsset } from '@spark-flow/core';
 import type { NodeProps } from '@xyflow/react';
 import { useShallow } from 'zustand/react/shallow';
-import { useProbes } from '../api/studio';
+import { useCapabilities, useProbes } from '../api/studio';
 import { nodeCatalog } from '../canvas/catalog';
 import { useCanvas } from '../canvas/store';
 import { toFlowNode, type CanvasNode } from '../flow/convert';
@@ -26,6 +26,7 @@ const pathOf = (node: CanvasNode | undefined, type: MediaAsset['type']) =>
 // Composition: the exported video on top, like a Video node's; under it the timeline of the connected clips and the
 // audio tracks; then the total length and Run. Size in the params bar.
 export function CompositionNode({ id, data, selected }: NodeProps<CanvasNode>) {
+  const caps = useCapabilities();
   const viewing = useRuns((state) => state.viewing[id]);
   const run = useNodeRun(id, data);
   const edges = useCanvas(useShallow((state) => state.edges.filter((edge) => edge.target === id)));
@@ -51,7 +52,11 @@ export function CompositionNode({ id, data, selected }: NodeProps<CanvasNode>) {
   const first = clips[0]?.path === undefined ? undefined : probes[clips[0].path];
   const tracks: TimelineTrack[] = soundNodes.map((node) => {
     const path = soundPaths.get(node.id);
-    return { edit: audioTrack(data.params, node.id), name: node.data.name, path, duration: path === undefined ? undefined : (probes[path]?.duration ?? undefined) };
+    // A song starts at Studio's song level (and is ducked under the other sounds when mixed).
+    const song = node.type === 'music';
+    const edit = audioTrack(data.params, node.id, song);
+    const duration = path === undefined ? undefined : (probes[path]?.duration ?? undefined);
+    return { edit, db: trackLevel(edit, song, caps), name: node.data.name, path, duration };
   });
 
   const node = toFlowNode({ id, type: 'composition', position: { x: 0, y: 0 }, data });

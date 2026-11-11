@@ -168,7 +168,7 @@ export function Timeline({ id, params, clips, tracks }: { id: string; params: No
           </div>
         ) : (
           tracks.map((one) => (
-            <AudioLane key={one.edit.node} track={one} scale={scale} describedBy={help} onChange={(edit) => updateNode(id, { params: withAudioTrack(params, edit) })} />
+            <AudioLane key={one.edit.node} track={one} scale={scale} end={total > 0 ? total : Infinity} describedBy={help} onChange={(edit) => updateNode(id, { params: withAudioTrack(params, edit) })} />
           ))
         )}
       </div>

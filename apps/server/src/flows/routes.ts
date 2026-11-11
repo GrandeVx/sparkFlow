@@ -21,7 +21,8 @@ export async function bodyOf<T>(c: Context, schema: z.ZodType<T>): Promise<{ ok:
 const notFound = (c: Context) => c.json({ error: 'No such flow' }, 404);
 const answer = (c: Context, result: RunnerResult) => c.json(result.body, result.status);
 
-export function flowRoutes(store: FlowStore, runner: Runner): Hono {
+// `deleted`: told after a flow or a generation is deleted (our own files nothing names any more are removed).
+export function flowRoutes(store: FlowStore, runner: Runner, deleted: () => void = () => undefined): Hono {
   const app = new Hono();
 
   app.get('/', async (c) => c.json(await store.list()));
@@ -53,6 +54,7 @@ export function flowRoutes(store: FlowStore, runner: Runner): Hono {
     const removed = await store.remove(c.req.param('id'));
     if (removed === null) return notFound(c);
     void runner.release(removed.dropped);
+    deleted();
     return c.body(null, 204);
   });
 
@@ -100,7 +102,9 @@ export function flowRoutes(store: FlowStore, runner: Runner): Hono {
           : one,
       ),
     }));
-    return flow === null ? notFound(c) : c.json(flow);
+    if (flow === null) return notFound(c);
+    deleted();
+    return c.json(flow);
   });
 
   return app;
