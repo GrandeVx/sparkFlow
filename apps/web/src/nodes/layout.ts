@@ -15,8 +15,9 @@ export const TEXT_INPUT_TOP = 30;
 // The empty top section of an audio node (its takes) and of an LLM node (its answer).
 export const AUDIO_EMPTY = 56;
 export const ANSWER_EMPTY = 160;
-// A Composition node's timeline under its media, where its inputs sit beside their tracks (Timeline.tsx).
-export const TIMELINE_HEIGHT = 104;
+// A Composition node's timeline under its media, with its top border, where its inputs sit beside their tracks
+// (Timeline.tsx).
+export const TIMELINE_HEIGHT = 105;
 
 // How tall a freshly added node's top section is: a 16:9 media area (with a Composition node's timeline), or the
 // empty takes or answer.

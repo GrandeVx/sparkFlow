@@ -46,3 +46,40 @@ export function dropIndex(lengths: readonly number[], index: number, delta: numb
   const middle = (starts[index] ?? 0) + (lengths[index] ?? 0) / 2 + delta;
   return lengths.filter((length, i) => i !== index && (starts[i] ?? 0) + length / 2 < middle).length;
 }
+
+// Studio's length for a clip it was not told the length of; drawn so until the clip's length is read.
+const unknownLength = 5;
+// How far an arrow key trims, in seconds.
+const keyStep = 0.1;
+
+// A clip's length on the timeline: its trimmed part.
+export function shownLength(edit: ClipEdit, duration: number | undefined): number {
+  if (duration === undefined) return unknownLength;
+  const span = clipSpan(edit, duration);
+  return span.out - span.in;
+}
+
+type DurationOf = (edit: ClipEdit) => number | undefined;
+
+// The timeline `start` with clip `index` dragged `delta` seconds: moved, or trimmed at its start or end (a clip whose
+// length is not known yet is not trimmed).
+export function dragged(start: readonly ClipEdit[], index: number, gesture: Gesture, delta: number, durationOf: DurationOf): ClipEdit[] {
+  if (gesture === 'move') return moved(start, index, dropIndex(start.map((edit) => shownLength(edit, durationOf(edit))), index, delta));
+  return start.map((edit, i) => {
+    const duration = durationOf(edit);
+    return i === index && duration !== undefined ? trimmed(edit, duration, gesture, delta) : edit;
+  });
+}
+
+// The timeline after a key on clip `index`: Left and Right move it; with Alt (Option) they trim its end, with Alt
+// and Shift its start. Null for a key the timeline leaves alone.
+export function keyed(
+  edits: readonly ClipEdit[],
+  index: number,
+  key: { key: string; altKey: boolean; shiftKey: boolean },
+  durationOf: DurationOf,
+): ClipEdit[] | null {
+  if (key.key !== 'ArrowLeft' && key.key !== 'ArrowRight') return null;
+  const step = key.key === 'ArrowLeft' ? -1 : 1;
+  return key.altKey ? dragged(edits, index, key.shiftKey ? 'in' : 'out', step * keyStep, durationOf) : moved(edits, index, index + step);
+}

@@ -29,6 +29,19 @@ describe('studio client', () => {
     expect(calls[1]?.url).toBe('http://studio.test/api/music/takes');
   });
 
+  it("probes a clip, and fails with Studio's reason or with Studio unreachable", async () => {
+    const { client, calls } = stub((req) =>
+      req.url.includes('broken')
+        ? Response.json({ error: 'the file is not readable media' }, { status: 400 })
+        : Response.json({ width: 864, height: 480, frames: '124', duration: 5.167, sound: true }),
+    );
+    expect(await client.probe('renders/a b.mp4')).toMatchObject({ duration: 5.167, sound: true });
+    expect(calls[0]?.url).toBe('http://studio.test/api/probe?path=renders%2Fa%20b.mp4');
+    await expect(client.probe('renders/broken.mp4')).rejects.toThrow('the file is not readable media');
+    const down = studioClient('http://studio.test', () => Promise.reject(new TypeError('fetch failed')));
+    await expect(down.probe('renders/a.mp4')).rejects.toThrow('Studio is unreachable');
+  });
+
   it("reads Studio's own error body", async () => {
     const { client } = stub(() => Response.json({ error: "cloning a voice needs the speaker's consent" }, { status: 400 }));
     expect(await client.submit({ kind: 'voice', target: 'voice', params: {} }, 't')).toEqual({

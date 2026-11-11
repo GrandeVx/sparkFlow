@@ -16,8 +16,8 @@ import { LengthControl } from './RangeParams';
 import { RunButton } from './RunButton';
 import { RunError } from './RunError';
 import { RunProgress } from './RunProgress';
-import { formatTime } from './clipEdits';
-import { shownLength, Timeline, type TimelineClip } from './Timeline';
+import { formatTime, shownLength } from './clipEdits';
+import { Timeline, type TimelineClip } from './Timeline';
 import { useNodeRun } from './useNodeRun';
 
 const pathOf = (node: CanvasNode | undefined, type: MediaAsset['type']) =>
@@ -67,7 +67,7 @@ export function CompositionNode({ id, data, selected }: NodeProps<CanvasNode>) {
 
   const bar = (
     <ParamsBar id={id} params={data.params} specs={{ size: exportSizes(first) }} asset={run.running ? undefined : media}>
-      {soundtrack && level && <LengthControl id={id} params={data.params} spec={level} name="music_db" label="Music level" unit="dB" />}
+      {soundtrack?.song && level && <LengthControl id={id} params={data.params} spec={level} name="music_db" label="Music level" unit="dB" />}
     </ParamsBar>
   );
 

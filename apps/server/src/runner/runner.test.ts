@@ -36,7 +36,7 @@ function fakeStudio() {
     file: async (path) => ({ type: 'image/png', data: new TextEncoder().encode(`png:${path}`).buffer }),
     // A clip named "silent" has no sound; one named "broken" is not media.
     probe: async (path) => {
-      if (path.includes('broken')) throw new Error('Studio answered 400 to GET /api/probe');
+      if (path.includes('broken')) throw new Error('the file is not readable media');
       return { width: 864, height: 480, duration: 5.2, sound: !path.includes('silent') };
     },
   };
@@ -139,7 +139,7 @@ describe('runner: a run', () => {
     await seed([clip('a', 'silent'), clip('b', 'broken'), node('c', 'composition')], [edge('a', 'c', 'clips'), edge('b', 'c', 'clips')]);
     expect(await runnerOf().run(flowId, 'c')).toEqual({
       status: 400,
-      body: { error: "Clip a's clip has no sound, and Studio's export needs clips with sound; Studio could not read the length of Clip b's clip" },
+      body: { error: "Clip a's clip has no sound, and Studio's export needs clips with sound; Studio could not read Clip b's clip: the file is not readable media" },
     });
     expect(studio.sent).toEqual([]);
     expectIdle(await nodeOf('c'));

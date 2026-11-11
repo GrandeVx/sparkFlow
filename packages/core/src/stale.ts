@@ -1,5 +1,6 @@
 import type { Flow } from './flow';
-import { selectedGeneration } from './inputs';
+import { compositionKey } from './composition';
+import { resolveInputs, selectedGeneration } from './inputs';
 import { runInputs } from './mentions';
 
 // cyrb53: a fast 53-bit string hash. Not cryptographic; it tells two inputs apart, which is all a stale marker needs.
@@ -22,6 +23,9 @@ function hash(text: string): string {
 export function inputsHash(flow: Flow, nodeId: string): string {
   const { node, inputs } = runInputs(flow, nodeId);
   if (node === undefined) return '';
+  // An export: what it would be made of, so an equal export is not out of date (a reordered edge list, a disconnected
+  // clip's leftover trim).
+  if (node.type === 'composition') return hash(JSON.stringify([node.type, compositionKey(node, resolveInputs(flow, nodeId).edges)]));
   const params = Object.entries(node.params).toSorted(([a], [b]) => a.localeCompare(b));
   const ports = Object.entries(inputs).toSorted(([a], [b]) => a.localeCompare(b));
   return hash(JSON.stringify([node.type, node.prompt, params, ports]));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropIndex, formatTime, moved, rulerTicks, trimmed } from './clipEdits';
+import { dragged, dropIndex, formatTime, keyed, moved, rulerTicks, trimmed } from './clipEdits';
 
 const a = { node: 'a', in: 0, out: null };
 const b = { node: 'b', in: 1, out: 3 };
@@ -31,5 +31,25 @@ describe('composition timeline', () => {
     expect(trimmed(b, 5, 'out', -9)).toEqual({ ...b, out: 1.5 });
     expect(trimmed(b, 5, 'out', 0.333)).toEqual({ ...b, out: 3.33 });
     expect(trimmed(b, 5, 'out', 9)).toEqual({ ...b, out: null });
+  });
+
+  it('turns the keys of a focused clip into an edit, and leaves other keys alone', () => {
+    const lengths = new Map([['a', 5], ['b', 5], ['c', undefined]]);
+    const durationOf = (edit: { node: string }) => lengths.get(edit.node);
+    const key = (name: string, altKey = false, shiftKey = false) => ({ key: name, altKey, shiftKey });
+    expect(keyed([a, b, c], 0, key('ArrowRight'), durationOf)?.map((one) => one.node)).toEqual(['b', 'a', 'c']);
+    expect(keyed([a, b, c], 1, key('ArrowLeft', true), durationOf)?.[1]).toEqual({ ...b, out: 2.9 });
+    expect(keyed([a, b, c], 1, key('ArrowRight', true, true), durationOf)?.[1]).toEqual({ ...b, in: 1.1 });
+    // A clip whose length is not known yet is not trimmed.
+    expect(keyed([a, b, c], 2, key('ArrowLeft', true), durationOf)?.[2]).toEqual(c);
+    expect(keyed([a, b, c], 0, key('Delete'), durationOf)).toBeNull();
+  });
+
+  it('turns a drag into a move or a trim of the timeline it started from', () => {
+    const durationOf = () => 5;
+    // Lengths 5, 2 and 5: a's middle (2.5) goes past b's (6) once dragged 3.6 s.
+    expect(dragged([a, b, c], 0, 'move', 3.6, durationOf).map((one) => one.node)).toEqual(['b', 'a', 'c']);
+    expect(dragged([a, b, c], 0, 'out', -1.25, durationOf)[0]).toEqual({ ...a, out: 3.75 });
+    expect(dragged([a, b, c], 1, 'in', -2, durationOf)[1]).toEqual({ ...b, in: 0 });
   });
 });

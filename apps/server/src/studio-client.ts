@@ -32,7 +32,8 @@ export type StudioClient = {
   cancel(id: string): Promise<{ ok: true } | Refused>;
   // A file under `/files/`, e.g. a picture an LLM node is shown.
   file(path: string): Promise<{ type: string; data: ArrayBuffer }>;
-  // What ffprobe says of a file under Studio's data folder; throws when Studio cannot read it as media.
+  // What ffprobe says of a file under Studio's data folder. Throws Studio's reason when it cannot read it as media, or
+  // that Studio is unreachable or slow, in words a node can show.
   probe(path: string): Promise<StudioProbe>;
 };
 
@@ -63,6 +64,8 @@ async function refused(res: Response): Promise<Refused> {
 }
 
 const readTimeout = 15_000;
+// A probe runs before a run is marked on its node, so it is kept short (see runner.ts).
+const probeTimeout = 5_000;
 // Studio checks a job's settings, and on a Spark its memory, before it answers a submit; until then the job is not
 // in its list.
 export const submitTimeout = 120_000;
@@ -120,6 +123,13 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
       if (!res.ok) throw new Error(`Studio answered ${res.status} for /files/${path}`);
       return { type: res.headers.get('content-type') ?? 'application/octet-stream', data: await res.arrayBuffer() };
     },
-    probe: (path) => read(`/api/probe?path=${encodeURIComponent(path)}`, studioProbeSchema),
+    async probe(path) {
+      const res = await call(`/api/probe?path=${encodeURIComponent(path)}`, {}, probeTimeout).catch((error: unknown) => {
+        const slow = error instanceof DOMException && error.name === 'TimeoutError';
+        throw new Error(slow ? `Studio did not answer in ${probeTimeout / 1000} s` : 'Studio is unreachable', { cause: error });
+      });
+      if (!res.ok) throw new Error((await refused(res)).error);
+      return studioProbeSchema.parse(await res.json());
+    },
   };
 }

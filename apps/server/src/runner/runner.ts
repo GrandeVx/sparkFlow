@@ -3,6 +3,7 @@ import {
   buildLlmRequest,
   buildRequest,
   inputsHash,
+  limiter,
   resolveInputs,
   runInputs,
   type Flow,
@@ -244,15 +245,17 @@ export function createRunner({
   }
 
   // A Composition node: Studio's export needs each clip's length and refuses a clip without sound, so each clip is
-  // probed first. One Studio cannot read stays unknown, and the adapter says so.
+  // probed first, four at a time (each within the probe's short timeout: the node is not marked as running yet). One
+  // Studio cannot read carries Studio's reason, which the adapter reports.
+  const probing = limiter(4);
   async function buildComposition(flow: Flow, node: FlowNode, caps: Capabilities) {
     const { edges } = resolveInputs(flow, node.id);
     const paths = [...new Set(edges.flatMap((edge) => (edge.port === 'clips' ? edge.assets : [])).flatMap((asset) => (asset.type === 'video' ? [asset.path] : [])))];
     const probes = await Promise.all(
       paths.map(async (path) => {
-        const probe = await studio.probe(path).catch((error: unknown) => {
+        const probe = await probing(() => studio.probe(path)).catch((error: unknown) => {
           console.error(`[runner] probing ${path} failed:`, error);
-          return undefined;
+          return error instanceof Error ? error : new Error(String(error));
         });
         return [path, probe] as const;
       }),

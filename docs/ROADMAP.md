@@ -94,11 +94,35 @@ Known limits:
 - A duplicated flow keeps its node and generation ids.
 - Renaming a flow from the list makes a canvas of that flow open in another tab lose its unsaved edits on the next save (server copy wins).
 
-## M4
+## M4 — composition and clean-up (in progress)
 
-Composition / export, model delete with confirmation, output clean-up.
+| Item | State |
+|---|---|
+| Composition node: clip timeline (reorder, trim), export through Studio, one song as soundtrack | done, reviewed |
+| Several audio tracks (speech, effects, uploads) mixed by our own server | not started; needs our server on the Spark |
+| Model delete with confirmation | not started; needs our server on the Spark |
+| Output clean-up | not started |
 
-Done when: an mp4 is exported; a model is deleted and the freed space is reported.
+Checked against the real Spark: an export of two clips (order swapped, one trimmed) with a 10 s song laid under at -10 dB; length 8.25 s against 8.217 s on the timeline (one frame); the same export re-run from a clip with Run from here.
+
+Not checked: the refusal of a clip without sound (no such clip exists on the Spark; tests only); focus and drag-release wiring of the timeline have no automated test (no DOM test setup in the repo), only a browser check.
+
+Known limits:
+- One soundtrack only, and only a Music node's take: Studio's export looks the song up among its own music takes.
+- Every clip needs a sound stream, or Studio's ffmpeg fails; we refuse such a clip before submitting.
+- Export sizes, the -30..0 dB level range and the 0.5 s minimum clip are hard-coded because Studio serves none of them.
+- Exports made before the stale hash changed show as out of date until re-run.
+- The stale check cannot tell an `out` equal to the clip's length from no trim; the timeline never stores that value.
+
+## Next (proposed, waiting for the user)
+
+From the analysis of Studio's Looks and Cast & Places rooms (2026-11-11):
+1. Looks on the Video node: the 16 style, camera and motion LoRAs as a control (`loras: [{id, strength, style}]`, at most 4), with the first-and-last-frame rule for 360 Orbit and Transformation enforced by us, since Studio checks it only in its own page.
+2. Character and place library with a Character node: reference portrait, turnaround (five views plus one sheet), use as video references with the structured prompt composed by Studio (`/api/compose`), optional voice.
+3. A full character sheet in one picture (full body, close-up, profiles, expressions): needs image compositing on our server.
+4. Tool nodes: Turnaround, Multiple Angles, Person Remover.
+
+Open question: whether one composite sheet or separate pictures keeps identity better with MiniMax H3; needs an A/B on the Spark.
 
 ## Decisions needing the user
 
