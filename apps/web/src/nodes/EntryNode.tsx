@@ -4,7 +4,7 @@ import { AudioLines } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'wouter';
 import { useEntries } from '../api/library';
-import { fileUrl } from '../api/studio';
+import { Picture } from './Picture';
 import { useCanvas } from '../canvas/store';
 import { VOICE_HANDLE, type CanvasNode } from '../flow/convert';
 import { EntryCover } from '../library/LibraryPage';
@@ -99,14 +99,14 @@ export function EntryNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
               {librarySlots.character.map((slot) => {
                 const path = kept?.pictures[slot];
                 return path ? (
-                  <img key={slot} src={fileUrl(path)} alt={slotWords[slot].label} title={slotWords[slot].label} loading="lazy" draggable={false} className="aspect-square w-full bg-media object-cover" />
+                  <Picture key={slot} path={path} width={384} alt={slotWords[slot].label} title={slotWords[slot].label} className="aspect-square w-full bg-media object-cover" />
                 ) : (
                   <span key={slot} title={`No ${slotWords[slot].label.toLowerCase()} picture`} className="aspect-square bg-media" />
                 );
               })}
             </div>
           ) : kept?.pictures.plate ? (
-            <img src={fileUrl(kept.pictures.plate)} alt="" loading="lazy" draggable={false} className="block aspect-video w-full bg-media object-cover" />
+            <Picture path={kept.pictures.plate} width={1024} className="block aspect-video w-full bg-media object-cover" />
           ) : (
             <span className="block aspect-video bg-media" />
           )}

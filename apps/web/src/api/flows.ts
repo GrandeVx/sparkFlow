@@ -55,17 +55,26 @@ export type SaveResult =
   | { kind: 'conflict'; flow: Flow }
   | { kind: 'refused'; error: string };
 
-// `keepalive`: the page is going away; the request outlives it. Its body must stay small (64 KB), so the runner's
-// fields, which the server keeps from its own copy anyway, are left out.
+// What a save sends: the client's part of the flow. The runner's fields (each node's generations, job in flight and
+// submission, the flow's chain) are left out: the server keeps its own copy of them whatever a save says.
+const clientPart = (flow: Flow): Flow => ({
+  ...flow,
+  chain: undefined,
+  nodes: flow.nodes.map((node) => ({ ...node, generations: [], pendingJob: undefined, submitting: undefined })),
+});
+
+// The most a request that outlives its page may carry (the browser's keepalive limit is 64 KB in all).
+const KEEPALIVE_MAX = 60_000;
+
+// `keepalive`: the page is going away; the request outlives it, when its body is small enough. A bigger one is sent
+// as a plain request, which a closing page may cut short (leaving the page asks first while a save is pending).
 export async function saveFlow(flow: Flow, keepalive = false): Promise<SaveResult> {
-  const body = keepalive
-    ? { ...flow, nodes: flow.nodes.map((node) => ({ ...node, generations: [], pendingJob: undefined, submitting: undefined })) }
-    : flow;
+  const body = JSON.stringify(clientPart(flow));
   const res = await fetch(`${BASE}/${flow.id}`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-    keepalive,
+    body,
+    keepalive: keepalive && new TextEncoder().encode(body).length <= KEEPALIVE_MAX,
   });
   if (res.status === 409) return { kind: 'conflict', flow: conflictSchema.parse(await res.json()).flow };
   if (res.status >= 400 && res.status < 500) {

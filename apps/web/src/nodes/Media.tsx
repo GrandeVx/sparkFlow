@@ -5,6 +5,7 @@ import { fileUrl } from '../api/studio';
 import { claim, release } from '../audio/player';
 import { useCanvas } from '../canvas/store';
 import { runNode } from '../run/runs';
+import { Picture } from './Picture';
 import { Tooltip } from '../ui/Tooltip';
 
 // A player's events that keep one sound playing at a time on the page.
@@ -13,12 +14,15 @@ export const oneAtATime = {
   onPause: (event: SyntheticEvent<HTMLMediaElement>) => release(event.currentTarget),
 };
 
+// Wide enough for a node's width on a sharp screen at 100% and more.
+const PICTURE_WIDTH = 1024;
+
 // `frameFrom`: the node showing a clip, which offers "Use this frame" on its player.
 export function Media({ asset, frameFrom }: { asset: MediaAsset; frameFrom?: string }) {
   const src = fileUrl(asset.path);
   switch (asset.type) {
     case 'image':
-      return <img src={src} alt="" loading="lazy" decoding="async" draggable={false} className="block max-h-[560px] w-full bg-media object-contain" />;
+      return <Picture path={asset.path} width={PICTURE_WIDTH} className="block max-h-[560px] w-full bg-media object-contain" />;
     case 'video':
       return frameFrom === undefined ? <Video src={src} /> : <FramedVideo src={src} from={frameFrom} />;
     case 'audio':

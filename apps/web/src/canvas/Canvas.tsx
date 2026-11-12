@@ -28,6 +28,7 @@ import { useShortcuts } from './shortcuts';
 import { useCanvas } from './store';
 import { Toolbar } from './Toolbar';
 import { TitlePill, ViewPill } from './TopBar';
+import { keepViewport, viewportOf } from './viewport';
 
 // Right-click on a node opens its menu at the pointer. Kept out of the component: React Flow hands it to every node,
 // and a new function each render would re-render them all.
@@ -37,14 +38,21 @@ const openMenuAt = (event: MouseEvent, node: CanvasNode) => {
 };
 
 export function Canvas() {
-  const { nodes, edges, viewport, tool } = useCanvas(
-    useShallow((state) => ({ nodes: state.nodes, edges: state.edges, viewport: state.meta?.viewport, tool: state.tool })),
+  const { nodes, edges, tool } = useCanvas(useShallow((state) => ({ nodes: state.nodes, edges: state.edges, tool: state.tool })));
+  // Read once: the canvas opens there and React Flow keeps the view from then on.
+  const [opened] = useState(() => {
+    const meta = useCanvas.getState().meta;
+    return meta && { id: meta.id, viewport: viewportOf(meta.id, meta.viewport) };
+  });
+  // Each edge read out by what it connects ("Connection from Text to Image, prompt"), not by its id. Worked out again
+  // only when an edge, or a node's name or type, changes: a drag keeps the same edges, so React Flow redraws none.
+  const names = JSON.stringify(nodes.map((node) => [node.id, node.type, node.data.name]));
+  const known = useMemo(
+    () => new Map(useCanvas.getState().nodes.map((node) => [node.id, { name: node.data.name, type: node.type ?? 'text' }])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `names` says when what it reads changed
+    [names],
   );
-  // Each edge read out by what it connects ("Connection from Text to Image, prompt"), not by its id.
-  const labelled = useMemo(() => {
-    const known = new Map(nodes.map((node) => [node.id, { name: node.data.name, type: node.type ?? 'text' }]));
-    return edges.map((edge) => ({ ...edge, ariaLabel: edgeLabel(edge, known) }));
-  }, [edges, nodes]);
+  const labelled = useMemo(() => edges.map((edge) => ({ ...edge, ariaLabel: edgeLabel(edge, known) })), [edges, known]);
   const canvas = useCanvas.getState;
   const caps = useCapabilities();
   const { screenToFlowPosition } = useReactFlow<CanvasNode, CanvasEdge>();
@@ -132,8 +140,8 @@ export function Canvas() {
         isValidConnection={(connection) => checkConnection(connection, caps).ok}
         connectionLineComponent={ConnectionLine}
         connectionRadius={28}
-        defaultViewport={viewport ?? { x: 0, y: 0, zoom: 1 }}
-        onMoveEnd={(_, next) => canvas().setViewport(next)}
+        defaultViewport={opened?.viewport ?? { x: 0, y: 0, zoom: 1 }}
+        onMoveEnd={(_, next) => opened && keepViewport(opened.id, next)}
         colorMode="dark"
         deleteKeyCode={null}
         selectionKeyCode={null}

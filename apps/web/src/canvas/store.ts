@@ -38,7 +38,6 @@ type CanvasState = {
   setSaveStatus(status: SaveStatus, error?: string): void;
   setTool(tool: CanvasState['tool']): void;
   setName(name: string): void;
-  setViewport(viewport: FlowMeta['viewport']): void;
   onNodesChange(changes: NodeChange<CanvasNode>[]): void;
   onEdgesChange(changes: EdgeChange<CanvasEdge>[]): void;
   // Records the graph before an edit, for undo.
@@ -198,7 +197,6 @@ export const useCanvas = create<CanvasState>()((set, get) => {
     setSaveStatus: (saveStatus, error) => set({ saveStatus, saveError: error ?? null }),
     setTool: (tool) => set({ tool }),
     setName: (name) => set((state) => ({ meta: state.meta && { ...state.meta, name } })),
-    setViewport: (viewport) => set((state) => ({ meta: state.meta && { ...state.meta, viewport } })),
 
     // Removals never arrive here: the canvas leaves deleting to removeSelection.
     onNodesChange: (changes) => set((state) => ({ nodes: applyNodeChanges(changes, state.nodes) })),

@@ -57,15 +57,41 @@ const sortedKeys = (_key: string, value: unknown): unknown =>
     ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
     : value;
 
-// What the client owns in a flow: a change here needs a save. Runner fields and save bookkeeping are left out.
-export function docKey({ name, viewport, nodes, edges }: Flow): string {
+// What the client owns in a flow: a change here needs a save. Runner fields, save bookkeeping and the viewport (kept
+// per browser, see canvas/viewport.ts) are left out.
+export function docKey({ name, nodes, edges }: Flow): string {
   return JSON.stringify(
-    {
-      name,
-      viewport,
-      nodes: nodes.map((node) => ({ ...node, generations: [], pendingJob: undefined, submitting: undefined })),
-      edges,
-    },
+    { name, nodes: nodes.map((node) => ({ ...node, generations: [], pendingJob: undefined, submitting: undefined })), edges },
     sortedKeys,
   );
+}
+
+// The fields of a node's data the runner owns: they never need a save.
+const runnerKeys: ReadonlySet<string> = new Set(['generations', 'pendingJob', 'submitting']);
+const sameClientData = (a: NodeData, b: NodeData) => {
+  if (a === b) return true;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every((key) => runnerKeys.has(key) || a[key as keyof NodeData] === b[key as keyof NodeData]);
+};
+const sameNode = (a: CanvasNode, b: CanvasNode | undefined) =>
+  a === b ||
+  (b !== undefined &&
+    a.id === b.id &&
+    a.type === b.type &&
+    a.position.x === b.position.x &&
+    a.position.y === b.position.y &&
+    sameClientData(a.data, b.data));
+const sameEdge = (a: CanvasEdge, b: CanvasEdge | undefined) =>
+  a === b || (b !== undefined && a.id === b.id && a.source === b.source && a.target === b.target && a.targetHandle === b.targetHandle);
+
+// Whether the stored flow may differ between two canvas states, by reference and a few fields, without building it:
+// selecting, measuring, a run's new generation or the viewport do not count. It may say yes for an edit undone
+// meanwhile; docKey decides then.
+export function docChanged(
+  a: { meta: FlowMeta | null; nodes: readonly CanvasNode[]; edges: readonly CanvasEdge[] },
+  b: { meta: FlowMeta | null; nodes: readonly CanvasNode[]; edges: readonly CanvasEdge[] },
+): boolean {
+  if (a.meta?.id !== b.meta?.id || a.meta?.name !== b.meta?.name) return true;
+  if (a.nodes !== b.nodes && (a.nodes.length !== b.nodes.length || a.nodes.some((node, i) => !sameNode(node, b.nodes[i])))) return true;
+  return a.edges !== b.edges && (a.edges.length !== b.edges.length || a.edges.some((edge, i) => !sameEdge(edge, b.edges[i])));
 }

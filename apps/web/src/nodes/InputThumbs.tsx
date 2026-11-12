@@ -5,6 +5,7 @@ import { portBg, portIcon } from '../canvas/catalog';
 import { useCanvas } from '../canvas/store';
 import { Tooltip } from '../ui/Tooltip';
 import { connectedInputs } from './connected';
+import { Picture } from './Picture';
 
 const tile = 'size-8 rounded-md border-[1.5px] border-white/80 object-cover shadow-float';
 
@@ -24,7 +25,7 @@ export function InputThumbs({ nodeId }: { nodeId: string }) {
         return (
           <div key={edge} className="group/thumb pointer-events-auto relative">
             {asset?.type === 'image' ? (
-              <img src={fileUrl(asset.path)} alt="" loading="lazy" decoding="async" draggable={false} className={tile} />
+              <Picture path={asset.path} width={96} className={tile} />
             ) : asset?.type === 'video' ? (
               <video src={fileUrl(asset.path)} muted preload="metadata" className={tile} />
             ) : (

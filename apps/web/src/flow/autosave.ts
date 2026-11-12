@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { changeFlow, saveFlow } from '../api/flows';
 import { currentFlow, nextRequest, useCanvas } from '../canvas/store';
-import { docKey } from './convert';
+import { docChanged, docKey, type CanvasNode } from './convert';
 
 const DEBOUNCE = 600;
 const RETRY = 5000;
@@ -45,6 +45,10 @@ export const dismissLeftSave = (id: string) => tell(id, null);
 export const leftFailed = (id: string, name: string, error: string) => tell(id, { name, state: 'failed', error });
 
 const isOpen = (id: string) => useCanvas.getState().meta?.id === id;
+// Whether the open flow may have changed since its last save started (see docChanged); its docKey is worked out
+// only when a save runs.
+let changed = false;
+const dragging = (nodes: readonly CanvasNode[]) => nodes.some((node) => node.dragging === true);
 const dirty = () => {
   const flow = currentFlow();
   return flow !== null && docKey(flow) !== useCanvas.getState().savedKey;
@@ -57,6 +61,7 @@ async function saveOnce(keepalive: boolean): Promise<SaveOutcome> {
   const flow = currentFlow();
   if (flow === null) return 'saved';
   const { id } = flow;
+  changed = false;
   const key = docKey(flow);
   if (key === useCanvas.getState().savedKey) {
     useCanvas.getState().setSaveStatus('saved');
@@ -76,9 +81,10 @@ async function saveOnce(keepalive: boolean): Promise<SaveOutcome> {
     if (result.kind === 'saved') canvas.saved(result.flow, key, seq);
     else {
       conflicts += 1;
+      changed = false;
       canvas.load(result.flow, seq);
     }
-    useCanvas.getState().setSaveStatus(dirty() ? 'saving' : 'saved');
+    useCanvas.getState().setSaveStatus(changed ? 'saving' : 'saved');
     return result.kind;
   } catch (error) {
     console.error('[autosave] saving the flow failed:', error);
@@ -158,18 +164,28 @@ export async function changeLeftFlow(id: string, name: string, change: (flow: Fl
   }
 }
 
-// Saves the flow a moment after each change. On a conflict the server's copy wins; when the server cannot be
+// Saves the flow a moment after each change to what is stored; not while a node is dragged, but once it is dropped.
+// Selecting, measuring and moving the view do not save. Returns the unsubscribe.
+export function watchCanvas(): () => void {
+  return useCanvas.subscribe((state, previous) => {
+    if (state.nodes === previous.nodes && state.edges === previous.edges && state.meta === previous.meta) return;
+    // Another flow opened, or the server's answer: no edit of the user's.
+    if (state.meta?.id !== previous.meta?.id) changed = false;
+    if (state.meta?.id !== previous.meta?.id || state.savedKey !== previous.savedKey) return;
+    if (docChanged(previous, state)) changed = true;
+    if (!changed || dragging(state.nodes)) return;
+    if (state.saveStatus === 'saved' || state.saveStatus === 'saving') state.setSaveStatus('saving');
+    schedule(DEBOUNCE);
+  });
+}
+
+// Saves the open flow as it changes (watchCanvas). On a conflict the server's copy wins; when the server cannot be
 // reached, it retries. Leaving the page or the canvas saves at once; leaving the page asks first while a save is
 // pending or failed.
 export function useAutosave() {
   useEffect(() => {
     mounted = true;
-    const unsubscribe = useCanvas.subscribe((state, previous) => {
-      if (state.nodes === previous.nodes && state.edges === previous.edges && state.meta === previous.meta) return;
-      if (!dirty()) return;
-      if (state.saveStatus === 'saved' || state.saveStatus === 'saving') state.setSaveStatus('saving');
-      schedule(DEBOUNCE);
-    });
+    const unsubscribe = watchCanvas();
     const flush = () => {
       if (dirty()) void saveNow(true);
     };
