@@ -7,6 +7,7 @@ export * from './composition';
 export * from './connections';
 export * from './engines';
 export * from './flow';
+export * from './frame';
 export * from './inputs';
 export * from './library';
 export * from './limit';

@@ -3,6 +3,7 @@ import type { NodeTypes } from '@xyflow/react';
 import { AudioNode } from './AudioNode';
 import { CompositionNode } from './CompositionNode';
 import { EntryNode } from './EntryNode';
+import { FrameNode } from './FrameNode';
 import { GenerateNode } from './GenerateNode';
 import { LlmNode } from './LlmNode';
 import { TextNode } from './TextNode';
@@ -15,6 +16,7 @@ export const nodeComponents = {
   music: AudioNode,
   llm: LlmNode,
   upscale: GenerateNode,
+  frame: FrameNode,
   composition: CompositionNode,
   text: TextNode,
   upload: UploadNode,

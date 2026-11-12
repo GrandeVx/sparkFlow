@@ -84,7 +84,7 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const sound = data.params['reference_video_sound'] === true;
 
   const still = media ? (
-    <Media asset={media} />
+    <Media asset={media} frameFrom={id} />
   ) : shown && shown.status !== 'ok' ? (
     <RunFailed cancelled={shown.status === 'cancelled'} error={shown.error} />
   ) : (

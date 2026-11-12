@@ -6,7 +6,6 @@ export const studioRoutes = [
   { method: 'GET', path: '/api/jobs/:id' },
   { method: 'POST', path: '/api/estimate' },
   { method: 'POST', path: '/api/upload' },
-  { method: 'POST', path: '/api/frame' },
   { method: 'GET', path: '/api/probe' },
   { method: 'GET', path: '/api/library' },
   { method: 'GET', path: '/api/events' },

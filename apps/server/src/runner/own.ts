@@ -1,9 +1,10 @@
 import { ownMediaName, type ResolvedEdge, type StudioRequest } from '@spark-flow/core';
 import { openAsBlob } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { StudioClient } from '../studio-client';
 
-// Our own files (a mixed Composition) among what the edges give: Studio cannot read them where they are.
+// Our own files (a mixed Composition, an engine's clip, a still taken from either) among what the edges give: Studio cannot read them where they are.
 export const ownPaths = (edges: readonly ResolvedEdge[]): string[] => [
   ...new Set(edges.flatMap((edge) => edge.assets).flatMap((asset) => (asset.type !== 'text' && ownMediaName(asset.path) !== null ? [asset.path] : []))),
 ];
@@ -42,4 +43,14 @@ export function ownUploader(upload: StudioClient['upload'], mediaDir: string): (
         }),
       ),
     );
+}
+
+// Reads a file as `file` does, our own files from the media folder (a still an LLM is shown).
+export function ownFile(file: StudioClient['file'], mediaDir: string): StudioClient['file'] {
+  return async (path) => {
+    const name = ownMediaName(path);
+    if (name === null) return file(path);
+    const data = await readFile(join(mediaDir, name));
+    return { type: name.endsWith('.png') ? 'image/png' : 'video/mp4', data: new Uint8Array(data).buffer };
+  };
 }

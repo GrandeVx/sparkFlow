@@ -176,8 +176,9 @@ export type Capabilities = z.infer<typeof capabilitiesSchema>;
 // Where a request goes. Absent: Studio's queue, `POST /api/jobs` with `{ kind, params, title }`. `voice` and `music`:
 // `POST /api/voice/takes` and `POST /api/music/takes`, with the params and the title as the body (app/voice.py and
 // app/music.py render()); Studio queues them as jobs of that kind. `llm`: the configured LLM provider, `ltx`: a video
-// engine of ours (engines.ts), not Studio.
-export const requestTargets = ['voice', 'music', 'llm', 'ltx'] as const;
+// engine of ours (engines.ts), not Studio. `frame`: a still taken from a clip (frame.ts), by Studio's `POST /api/frame`
+// (no job) or by our own ffmpeg.
+export const requestTargets = ['voice', 'music', 'llm', 'ltx', 'frame'] as const;
 
 // A request as we send it and record it. `mix`: a Composition's sound, made by our server after Studio's export
 // (never sent to Studio).

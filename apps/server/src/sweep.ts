@@ -13,7 +13,8 @@ type SweepOptions = {
   graceMs?: number;
 };
 
-const ownPath = /@media\/([a-z0-9][a-z0-9-]{0,63}\.mp4)/g;
+// As core's ownMediaNameSchema, unanchored.
+const ownPath = /@media\/([a-z0-9][a-z0-9-]{0,63}\.mp4|frame-[a-z0-9]{1,58}\.png)/g;
 
 // The own files named anywhere in what our server keeps, read as text, so a file named by any record (a generation,
 // an Upload node, a mix's track, a duplicate's copy of either) is kept. A file being written (a flow's `.tmp`) counts.

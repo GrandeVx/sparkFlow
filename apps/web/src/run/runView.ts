@@ -38,6 +38,8 @@ export function runView(
     if (engine?.state === 'running') return { state: 'running', stage: 'rendering', at: 0, of: 0, preview: null };
     return engine?.state === 'done' ? { state: 'finishing' } : { state: 'starting' };
   }
+  // A still being taken: Studio answers at once, our own ffmpeg in a moment.
+  if (node.pendingJob?.request.target === 'frame') return { state: 'running', stage: 'taking the frame', at: 0, of: 0, preview: null };
   // Studio's export is done; our server mixes its sound.
   if (node.pendingJob?.mixing !== undefined) return { state: 'running', stage: 'mixing the audio', at: 0, of: 0, preview: null };
   const listed = jobs.find((one) => one.id === id);

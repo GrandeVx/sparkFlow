@@ -12,8 +12,9 @@ import { createEntryStore } from './library/store';
 import { createWorkshop, entryNamed } from './library/workshop';
 import { llmClient, loadServices } from './llm/client';
 import { commandRunner, runCommand } from './llm/command';
+import { createFrameExtractor } from './runner/frame';
 import { createMixer, discarder } from './runner/mix';
-import { ownUploader } from './runner/own';
+import { ownFile, ownUploader } from './runner/own';
 import { createRunner } from './runner/runner';
 import { createServices } from './services/service';
 import { studioClient } from './studio-client';
@@ -31,19 +32,21 @@ function start() {
   const store = createFlowStore(config.dataDir);
   const studio = studioClient(config.studioUrl, fetch);
   const file = loadServices(config.llmProvidersFile);
-  const llm = llmClient(file.llm, fetch, studio.file);
+  // A Composition's mix runs ffmpeg and ffprobe from the server's own PATH, into <DATA_DIR>/media; an engine's clips
+  // and the stills taken from our own clips are saved there too.
+  const mediaDir = path.join(config.dataDir, 'media');
+  mkdirSync(mediaDir, { recursive: true });
+  // An LLM is shown our own stills as they are, and Studio's pictures from Studio.
+  const llm = llmClient(file.llm, fetch, ownFile(studio.file, mediaDir));
   // The runner gives Studio no work while an LLM loads or a video engine is up; the services ask the runner what it
   // has in Studio.
   const studioBlocked = () => services.studioBlocked();
-  // A Composition's mix runs ffmpeg and ffprobe from the server's own PATH, into <DATA_DIR>/media; an engine's clips
-  // are saved there too.
-  const mediaDir = path.join(config.dataDir, 'media');
-  mkdirSync(mediaDir, { recursive: true });
   const comfy = comfyClient(file.video, fetch, mediaDir);
   const media = commandRunner(10_000, process.env['PATH']);
   const mix = createMixer({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
   const toStudio = ownUploader(studio.upload, mediaDir);
-  const runner = createRunner({ store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, mix, discard: discarder(mediaDir), toStudio });
+  const frame = createFrameExtractor({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
+  const runner = createRunner({ store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, mix, discard: discarder(mediaDir), toStudio, frame });
   // The library's pictures: their own flows (one per entry, under <DATA_DIR>/library) and runner, sharing the store
   // and so its locks.
   const pictures = createFlowStore(path.join(config.dataDir, 'library'));

@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ownUploader, withStudioPaths } from './own';
+import { ownFile, ownUploader, withStudioPaths } from './own';
 
 describe('own files sent to Studio', () => {
   it('uploads each own file once, again after a failure, and leaves Studio paths alone', async () => {
@@ -30,5 +30,16 @@ describe('own files sent to Studio', () => {
       reference_videos: ['uploads/m.mp4', 'b.mp4'],
       clips: [{ path: 'uploads/m.mp4' }],
     });
+  });
+
+  it('sends a still of ours to Studio as a PNG, and reads it where it is for an LLM', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'spark-flow-own-'));
+    await writeFile(path.join(dir, 'frame-abc.png'), 'png');
+    const toStudio = ownUploader(async (file, name) => `uploads/${name}:${await file.text()}`, dir);
+    expect([...(await toStudio(['@media/frame-abc.png']))]).toEqual([['@media/frame-abc.png', 'uploads/frame-abc.png:png']]);
+    const read = ownFile(async (one) => ({ type: 'image/jpeg', data: new TextEncoder().encode(`studio:${one}`).buffer }), dir);
+    const own = await read('@media/frame-abc.png');
+    expect([own.type, new TextDecoder().decode(own.data)]).toEqual(['image/png', 'png']);
+    expect(new TextDecoder().decode((await read('uploads/a.png')).data)).toBe('studio:uploads/a.png');
   });
 });

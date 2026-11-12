@@ -62,7 +62,7 @@ const detailSchema = z.looseObject({
     .optional(),
 });
 
-async function refused(res: Response): Promise<Refused> {
+export async function refused(res: Response): Promise<Refused> {
   const body = detailSchema.safeParse(await res.json().catch(() => null)).data;
   const detail = body?.detail;
   const error =
@@ -111,7 +111,7 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
       return capabilitiesSchema.parse({ state, edit, voice, music, actions, loras });
     },
     async submit({ target, kind, params }, title) {
-      if (target === 'llm' || target === 'ltx') throw new Error(`an ${target.toUpperCase()} request does not go to Studio`);
+      if (target === 'llm' || target === 'ltx' || target === 'frame') throw new Error(`a ${target} request does not go to Studio's queue`);
       const res =
         target === undefined
           ? await post('/api/jobs', { kind, params, title }, submitTimeout)

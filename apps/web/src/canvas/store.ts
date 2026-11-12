@@ -1,4 +1,4 @@
-import { type Flow, type NodeType, type PortType } from '@spark-flow/core';
+import { type Flow, type FrameAt, type NodeType, type PortType } from '@spark-flow/core';
 import { applyEdgeChanges, applyNodeChanges, type EdgeChange, type NodeChange, type XYPosition } from '@xyflow/react';
 import { create } from 'zustand';
 import { docKey, outputHandle, toCanvas, toFlow, type CanvasEdge, type CanvasNode, type FlowMeta, type NodeData } from '../flow/convert';
@@ -45,6 +45,8 @@ type CanvasState = {
   checkpoint(): void;
   addNode(type: NodeType, position: XYPosition): string;
   addEdge(edge: { source: string; target: string; port: string; type: PortType }): void;
+  // A Frame node to the right of `source`, taking its clip's still at `at`, connected and selected, as one undo step.
+  addFrame(source: string, at: FrameAt): string;
   updateNode(id: string, patch: Partial<NodeData>): void;
   // `forget`: also drop them from undo history, for nodes whose runs the server deletes with them: undo would
   // bring back a node the server no longer has.
@@ -228,6 +230,30 @@ export const useCanvas = create<CanvasState>()((set, get) => {
         data: { type },
       };
       edit((state) => ({ edges: [...state.edges, edge] }));
+    },
+
+    addFrame(source, at) {
+      const from = get().nodes.find((node) => node.id === source);
+      const id = newId();
+      const x = (from?.position.x ?? 0) + (from?.measured?.width ?? (from?.type ? nodeCatalog[from.type].width : 0)) + 120;
+      const node: CanvasNode = {
+        id,
+        type: 'frame',
+        position: { x, y: from?.position.y ?? 0 },
+        selected: true,
+        data: { name: nodeCatalog.frame.label, prompt: '', params: { at }, generations: [] },
+      };
+      const edge: CanvasEdge = {
+        id: newId(),
+        source,
+        sourceHandle: outputHandle(from?.type, 'video'),
+        target: id,
+        targetHandle: 'video',
+        type: 'typed',
+        data: { type: 'video' },
+      };
+      edit((state) => ({ nodes: [...state.nodes.map((one) => ({ ...one, selected: false })), node], edges: [...state.edges, edge] }));
+      return id;
     },
 
     updateNode: (id, patch) =>

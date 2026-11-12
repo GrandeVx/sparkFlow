@@ -1,5 +1,5 @@
 import { inputPort, nodeType, outputType, type NodeType, type PortType } from '@spark-flow/core';
-import { AudioLines, Clapperboard, Film, ImageIcon, MapPin, Music, Scaling, Sparkles, Type, Upload, UserRound, type LucideIcon } from 'lucide-react';
+import { Aperture, AudioLines, Clapperboard, Film, ImageIcon, MapPin, Music, Scaling, Sparkles, Type, Upload, UserRound, type LucideIcon } from 'lucide-react';
 import { toFlowNode, VOICE_HANDLE, type CanvasNode } from '../flow/convert';
 
 // How each node type is named and drawn.
@@ -10,6 +10,7 @@ export const nodeCatalog: Record<NodeType, { label: string; menu: string; icon: 
   music: { label: 'Music', menu: 'Music', icon: Music, width: 440 },
   llm: { label: 'LLM', menu: 'LLM', icon: Sparkles, width: 440 },
   upscale: { label: 'Upscale', menu: 'Upscale video', icon: Scaling, width: 440 },
+  frame: { label: 'Frame', menu: 'Frame from video', icon: Aperture, width: 440 },
   composition: { label: 'Composition', menu: 'Composition', icon: Film, width: 440 },
   text: { label: 'Text', menu: 'Text', icon: Type, width: 340 },
   upload: { label: 'Upload', menu: 'Upload media', icon: Upload, width: 320 },

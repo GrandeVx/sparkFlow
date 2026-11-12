@@ -54,7 +54,7 @@ export function UploadNode({ id, type, data, selected }: NodeProps<CanvasNode>) 
               </div>
             </div>
           ) : data.asset ? (
-            <Media asset={data.asset} />
+            <Media asset={data.asset} frameFrom={id} />
           ) : (
             <button
               type="button"

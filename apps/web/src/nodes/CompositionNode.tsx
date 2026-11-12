@@ -63,7 +63,7 @@ export function CompositionNode({ id, data, selected }: NodeProps<CanvasNode>) {
   const shown = shownGeneration(node, viewing);
   const media = shown?.assets.find((asset): asset is MediaAsset => asset.type !== 'text');
   const still = media ? (
-    <Media asset={media} />
+    <Media asset={media} frameFrom={id} />
   ) : shown && shown.status !== 'ok' ? (
     <RunFailed cancelled={shown.status === 'cancelled'} error={shown.error} />
   ) : (

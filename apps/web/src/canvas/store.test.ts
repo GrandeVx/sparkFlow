@@ -27,6 +27,16 @@ describe('canvas store', () => {
     expect(shown && docKey(shown)).toBe(canvas().savedKey);
   });
 
+  it('adds a Frame node beside a clip, connected and taking its time, and removes both in one undo', () => {
+    canvas().load(flowSchema.parse(flow([node('v', 'video', { position: { x: 100, y: 50 } })])));
+    const id = canvas().addFrame('v', 2.35);
+    expect(nodeOf(id)).toMatchObject({ type: 'frame', position: { x: 100 + 440 + 120, y: 50 }, selected: true, data: { name: 'Frame', params: { at: 2.35 } } });
+    expect(canvas().edges).toMatchObject([{ source: 'v', sourceHandle: 'out', target: id, targetHandle: 'video', data: { type: 'video' } }]);
+    canvas().undo();
+    expect(canvas().nodes.map((one) => one.id)).toEqual(['v']);
+    expect(canvas().edges).toEqual([]);
+  });
+
   it('undoes graph changes only, keeping what was typed since', () => {
     canvas().checkpoint();
     canvas().onNodesChange([{ type: 'position', id: 't', position: { x: 300, y: 40 } }]);

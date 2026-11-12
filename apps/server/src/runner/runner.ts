@@ -1,5 +1,6 @@
 import {
   buildCompositionRequest,
+  buildFrameRequest,
   buildLlmRequest,
   buildLtxRequest,
   buildRequest,
@@ -29,6 +30,7 @@ import type { FlowStore } from '../flows/store';
 import type { LlmClient } from '../llm/client';
 import { submitTimeout, type StudioClient } from '../studio-client';
 import { activeChain, createChains } from './chain';
+import { frameRuns, type FrameExtractor } from './frame';
 import { ltxJobId, ltxRuns } from './ltx';
 import type { Mixer } from './mix';
 import { ownPaths, withStudioPaths } from './own';
@@ -83,6 +85,8 @@ type RunnerOptions = {
   discard?: (path: string) => Promise<void>;
   // Puts our own files (a mixed Composition) in Studio, by path (own.ts). Absent: they are sent as they are.
   toStudio?: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>;
+  // Takes a Frame node's still (frame.ts). Absent: such a run ends in an error.
+  frame?: FrameExtractor;
 };
 
 const fail = (status: ContentfulStatusCode, error: string, problems?: InputProblem[]): RunnerResult => ({
@@ -111,6 +115,7 @@ export function createRunner({
   mix,
   discard = async () => undefined,
   toStudio = async () => new Map(),
+  frame,
 }: RunnerOptions): Runner {
   // Job ids and submit tokens being followed, so each is followed once.
   const following = new Set<string>();
@@ -281,9 +286,13 @@ export function createRunner({
       ? void record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'error', [], 'No video engine is configured on the server'))
       : ltx.follow(flowId, nodeId, pending);
 
+  // Stills taken from clips (frame.ts).
+  const frames = frameRuns({ extract: frame, record, once, signal });
+
   const resume = (flowId: string, nodeId: string, pending: PendingJob) => {
     if (pending.mixing !== undefined) once(pending.jobId, () => mixNow(flowId, nodeId, pending));
     else if (pending.request.target === 'llm') ask(flowId, nodeId, pending, true);
+    else if (pending.request.target === 'frame') frames.follow(flowId, nodeId, pending);
     else if (pending.request.target === 'ltx') followLtx(flowId, nodeId, pending);
     else track(flowId, nodeId, pending);
   };
@@ -451,6 +460,29 @@ export function createRunner({
     return { status: 202, body: { job: pending.jobId } };
   }
 
+  // A Frame node: no Studio job, and a clip with no generation yet is refused before anything is marked. Its run is
+  // recorded under an id of ours, as an LLM's is.
+  async function startFrame(flow: Flow, nodeId: string, chainId: string | undefined): Promise<RunnerResult> {
+    const { node, inputs, problems } = runInputs(flow, nodeId);
+    if (node === undefined) return fail(404, 'No such flow or node');
+    if (problems.length > 0) return refusal(problems);
+    const built = buildFrameRequest(node, inputs);
+    if (!built.ok) return fail(400, built.errors.join('; '));
+    const pending: PendingJob = {
+      jobId: `frame-${randomUUID()}`,
+      request: built.request,
+      submittedAt: now(),
+      inputsHash: inputsHash(flow, nodeId),
+      ...(chainId === undefined ? {} : { chain: chainId }),
+    };
+    const claimed = await store.update(flow.id, (current) =>
+      withNode(current, nodeId, (one) => (claimable(current, one, chainId) ? { ...one, pendingJob: pending } : one)),
+    );
+    if (nodeIn(claimed, nodeId)?.pendingJob?.jobId !== pending.jobId) return busy(claimed, nodeId);
+    frames.follow(flow.id, nodeId, pending);
+    return { status: 202, body: { job: pending.jobId } };
+  }
+
   // `chainId`: the chain this run is a step of; without one, a node of a running chain is refused.
   async function start(flowId: string, nodeId: string, chainId?: string): Promise<RunnerResult> {
     const flow = await store.get(flowId);
@@ -459,6 +491,7 @@ export function createRunner({
     if (givesOnly(stored.type)) return fail(400, `A ${stored.type} node gives what it holds and does not run; "Run from here" runs what it feeds`);
     if (!claimable(flow, stored, chainId)) return busy(flow, nodeId);
     if (stored.type === 'llm') return startLlm(flow, nodeId, chainId);
+    if (stored.type === 'frame') return startFrame(flow, nodeId, chainId);
     const engine = stored.type === 'video' ? videoEngineOf(stored.params, comfy?.engines) : undefined;
     if (engine !== undefined) return startLtx(flow, nodeId, chainId, engine);
     const caps = await studio.capabilities().catch((error: unknown) => {
@@ -539,6 +572,10 @@ export function createRunner({
       else asked.controller.abort();
       return { status: 202, body: { job: pending.jobId } };
     }
+    if (pending.request.target === 'frame') {
+      if (!frames.stop(pending.jobId)) await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'cancelled'));
+      return { status: 202, body: { job: pending.jobId } };
+    }
     if (pending.request.target === 'ltx') {
       followLtx(flowId, nodeId, pending);
       const cancelled = await ltx?.cancel(pending).then(
@@ -613,6 +650,10 @@ export function createRunner({
             asking.get(node.pendingJob.jobId)?.controller.abort();
             continue;
           }
+          if (node.pendingJob?.request.target === 'frame') {
+            frames.stop(node.pendingJob.jobId);
+            continue;
+          }
           if (node.pendingJob?.mixing !== undefined) {
             mixes.get(node.pendingJob.jobId)?.abort();
             continue;
@@ -641,7 +682,7 @@ export function createRunner({
       for (const { id } of await store.list()) {
         const flow = await store.get(id);
         const studioRun = flow?.nodes.some(
-          (node) => node.submitting !== undefined || (node.pendingJob !== undefined && !['llm', 'ltx'].includes(node.pendingJob.request.target ?? '') && node.pendingJob.mixing === undefined),
+          (node) => node.submitting !== undefined || (node.pendingJob !== undefined && !['llm', 'ltx', 'frame'].includes(node.pendingJob.request.target ?? '') && node.pendingJob.mixing === undefined),
         );
         if (flow && (studioRun || flow.chain?.status === 'running')) {
           return `${named(flow)} has ${studioRun ? 'a run in Studio' : 'a "Run from here" in progress'}`;

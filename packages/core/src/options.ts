@@ -198,6 +198,7 @@ function params(type: NodeType, caps: Capabilities, editing: boolean, chosen: Pa
     }
     // Its size depends on its first clip: exportSizes (composition.ts).
     case 'composition':
+    case 'frame':
     case 'tts':
     case 'llm':
     case 'text':

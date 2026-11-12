@@ -64,6 +64,8 @@ export const nodeTypes = {
   },
   // Required: an Upscale node without a video does not run (adapters/upscale.ts).
   upscale: { inputs: [{ id: 'video', label: 'Video', type: 'video' }], outputs: ['video'] },
+  // A still from the connected clip, at `params.at` (frame.ts). Required, as for Upscale.
+  frame: { inputs: [{ id: 'video', label: 'Video', type: 'video' }], outputs: ['image'] },
   // The clips in the order and with the trims the node keeps, and the audio tracks mixed under them (composition.ts).
   // The audio port's id is the one it had when it took one song.
   composition: {
