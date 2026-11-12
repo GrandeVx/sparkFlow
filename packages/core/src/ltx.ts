@@ -69,7 +69,12 @@ const listed = (words: readonly string[]) => (words.length < 2 ? words.join('') 
 export function ltxProblems(label: string, ports: readonly string[], looks: number): string[] {
   const named = nodeType('video').inputs.filter((port) => unusable.has(port.id) && ports.includes(port.id)).map((port) => port.label.toLowerCase());
   return [
-    ...(named.length > 0 ? [`${label} cannot use the ${listed(named)} yet: disconnect ${named.length === 1 ? 'it' : 'them'} or choose a Studio engine`] : []),
+    ...(named.length > 0
+      ? [
+          `${label} cannot use ${listed(named)}${ports.includes('refs') ? ' (characters, places or pictures as references)' : ''}: ` +
+            `connect a picture to First frame to start the clip on it, or choose a Studio engine (MiniMax H3) to use references`,
+        ]
+      : []),
     ...(ports.filter((port) => port === 'refAudios').length > 1 ? [`${label} takes one audio: disconnect the others`] : []),
     ...(looks > 0 ? [`${label} cannot use looks yet: remove them or choose a Studio engine`] : []),
   ];

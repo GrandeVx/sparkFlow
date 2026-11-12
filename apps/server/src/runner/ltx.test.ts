@@ -79,7 +79,7 @@ describe('runner: a Video node on LTX-2.5', () => {
     expect(await runnerOf().run(flowId, 'v')).toEqual({
       status: 400,
       body: {
-        error: 'LTX-2.5 cannot use the reference images yet: disconnect it or choose a Studio engine; LTX-2.5 cannot use looks yet: remove them or choose a Studio engine',
+        error: 'LTX-2.5 cannot use reference images (characters, places or pictures as references): connect a picture to First frame to start the clip on it, or choose a Studio engine (MiniMax H3) to use references; LTX-2.5 cannot use looks yet: remove them or choose a Studio engine',
       },
     });
     await seed([ltxNode()]);

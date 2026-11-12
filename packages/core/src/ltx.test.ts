@@ -37,9 +37,9 @@ describe('LTX-2.5 options', () => {
 
   it('says in plain words which inputs and looks it cannot use yet, and takes one audio', () => {
     expect(ltxProblems('LTX-2.5', ['prompt', 'first', 'last', 'refAudios'], 0)).toEqual([]);
-    expect(ltxProblems('LTX-2.5', ['prompt', 'refs'], 0)).toEqual(['LTX-2.5 cannot use the reference images yet: disconnect it or choose a Studio engine']);
+    expect(ltxProblems('LTX-2.5', ['prompt', 'refs'], 0)).toEqual(['LTX-2.5 cannot use reference images (characters, places or pictures as references): connect a picture to First frame to start the clip on it, or choose a Studio engine (MiniMax H3) to use references']);
     expect(ltxProblems('LTX-2.5', ['refs', 'last', 'refVideos', 'refAudios', 'refAudios'], 2)).toEqual([
-      'LTX-2.5 cannot use the reference images and reference videos yet: disconnect them or choose a Studio engine',
+      'LTX-2.5 cannot use reference images and reference videos (characters, places or pictures as references): connect a picture to First frame to start the clip on it, or choose a Studio engine (MiniMax H3) to use references',
       'LTX-2.5 takes one audio: disconnect the others',
       'LTX-2.5 cannot use looks yet: remove them or choose a Studio engine',
     ]);
@@ -106,7 +106,7 @@ describe('LTX-2.5 request', () => {
       ok: false,
       errors: [
         'Write a prompt or connect a Text node',
-        'LTX-2.5 cannot use the reference images yet: disconnect it or choose a Studio engine',
+        'LTX-2.5 cannot use reference images (characters, places or pictures as references): connect a picture to First frame to start the clip on it, or choose a Studio engine (MiniMax H3) to use references',
         'LTX-2.5 cannot use looks yet: remove them or choose a Studio engine',
         'steps is a whole number from 4 to 16',
         'cfg is a number from 1 to 4',
