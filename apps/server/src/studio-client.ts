@@ -16,8 +16,10 @@ import {
 } from '@spark-flow/core';
 import { z } from 'zod';
 
-// Only what the runner uses, so a change elsewhere in Studio's job (progress, title) cannot stall a run.
-const jobStateSchema = studioJobSchema.pick({ id: true, status: true, outputs: true, error: true });
+// Only what the runner uses, so a change elsewhere in Studio's job (progress, title) cannot stall a run. Its times
+// (Unix seconds on the Spark's clock) only time the run, so one missing or odd is dropped.
+const moment = z.number().positive().nullish().catch(null);
+const jobStateSchema = studioJobSchema.pick({ id: true, status: true, outputs: true, error: true }).extend({ created: moment, started: moment, finished: moment });
 export type JobState = z.infer<typeof jobStateSchema>;
 // One odd entry must not hide the others.
 const listedSchema = z.array(z.looseObject({ id: z.string(), title: z.string().catch(''), status: z.string().catch('') }));

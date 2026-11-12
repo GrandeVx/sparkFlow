@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { capabilitiesQuery, discoverQuery, useLlmProviders, useSoundState, useStorage } from '../api/studio';
 import { ServiceBadge } from '../llm/ServiceControl';
 import { PageTitle } from '../shell/Shell';
+import { StatsLink } from '../stats/StatsLink';
 import { copyText, selectText } from '../ui/clipboard';
 
 // The Spark is shared with large models: below this much free, a new one may not fit.
@@ -126,7 +127,7 @@ export function ModelsPage() {
   const groups = caps.data && discover.data ? modelGroups({ caps: caps.data, discover: discover.data, sound, providers }) : null;
   return (
     <>
-      <PageTitle>Models</PageTitle>
+      <PageTitle aside={<span className="pb-2"><StatsLink /></span>}>Models</PageTitle>
       <FreeDisk />
       <p className="-mt-5 mb-8 text-[13px] text-fg-subtle">
         Installing from here is not available yet: run a model's command on the Spark, then reload this page.

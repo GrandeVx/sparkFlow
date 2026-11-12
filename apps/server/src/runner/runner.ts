@@ -10,9 +10,12 @@ import {
   limiter,
   ltxParamsSchema,
   resolveInputs,
+  runFacts,
   runInputs,
+  timingOf,
   type Built,
   type Capabilities,
+  type FactsContext,
   type ComposeBody,
   type Flow,
   type FlowNode,
@@ -35,7 +38,7 @@ import { frameRuns, type FrameExtractor } from './frame';
 import { ltxJobId, ltxRuns, type InputReader } from './ltx';
 import type { Mixer, SoundRestorer } from './mix';
 import { ownPaths, withStudioPaths } from './own';
-import { ageMs, finished, generation, inFlight, knownStatuses, nodeIn, now, withNode } from './results';
+import { ageMs, finished, generation, inFlight, knownStatuses, nodeIn, now, withNode, withRun } from './results';
 
 export type RunnerResult = {
   status: ContentfulStatusCode;
@@ -103,6 +106,8 @@ type RunnerOptions = {
   toStudio?: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>;
   // Takes a Frame node's still (frame.ts). Absent: such a run ends in an error.
   frame?: FrameExtractor;
+  // Called once a generation is written (the run statistics read them again).
+  recorded?: () => void;
 };
 
 const fail = (status: ContentfulStatusCode, error: string, problems?: InputProblem[]): RunnerResult => ({
@@ -137,6 +142,7 @@ export function createRunner({
   discard = async () => undefined,
   toStudio = async () => new Map(),
   frame,
+  recorded = () => undefined,
 }: RunnerOptions): Runner {
   // Job ids and submit tokens being followed, so each is followed once.
   const following = new Set<string>();
@@ -161,16 +167,27 @@ export function createRunner({
       .finally(() => following.delete(key));
   }
 
-  // Writes the generation that ended `pending`, retrying until the write succeeds.
+  // The sizes of Studio's named presets, as last read: a clip's facts name its size.
+  let presets: FactsContext['presets'];
+
+  // Writes the generation that ended `pending`, retrying until the write succeeds. It is given its facts (an
+  // upscale's clip read from the run in this flow that made it) and, if it has none, a timing from `pending`.
   async function record(flowId: string, nodeId: string, pending: PendingJob, ended: Generation): Promise<void> {
-    const made = pending.inputsHash === undefined ? ended : { ...ended, inputsHash: pending.inputsHash };
+    const hashed = pending.inputsHash === undefined ? ended : { ...ended, inputsHash: pending.inputsHash };
     for (; signal?.aborted !== true; await sleep(pollMs)) {
       try {
-        await setNode(flowId, nodeId, (node) =>
-          node.pendingJob?.jobId === pending.jobId
-            ? { ...node, pendingJob: undefined, generations: [...node.generations, made] }
-            : node,
-        );
+        await store.update(flowId, (flow) => {
+          const made = (path: string) => flow.nodes.flatMap((node) => node.generations).find((one) => one.assets.some((asset) => asset.type !== 'text' && asset.path === path));
+          const clip = (path: string) => {
+            const source = made(path);
+            return source === undefined ? undefined : { ...runFacts(source.request, { presets }), ...source.facts };
+          };
+          const done = withRun(hashed, pending, runFacts(pending.request, { presets, clip }));
+          return withNode(flow, nodeId, (node) =>
+            node.pendingJob?.jobId === pending.jobId ? { ...node, pendingJob: undefined, generations: [...node.generations, done] } : node,
+          );
+        });
+        recorded();
         return;
       } catch (error) {
         console.error(`[runner] recording job ${pending.jobId} failed, retrying:`, error);
@@ -223,7 +240,7 @@ export function createRunner({
     if (video === undefined || video.type !== 'video') {
       return record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'error', [], "Studio's export left no video to mix"));
     }
-    const mixing = { ...pending, mixing: video.path };
+    const mixing = { ...pending, mixing: video.path, ...(exported.timing === undefined ? {} : { exported: exported.timing }) };
     for (; signal?.aborted !== true; await sleep(pollMs)) {
       try {
         const saved = await setNode(flowId, nodeId, (node) => (node.pendingJob?.jobId === pending.jobId ? { ...node, pendingJob: mixing } : node));
@@ -246,6 +263,7 @@ export function createRunner({
     if (waiting?.jobId !== pending.jobId || waiting.mixing !== exported) return;
     const controller = new AbortController();
     mixes.set(pending.jobId, controller);
+    const mixFrom = Date.now();
     const made = mix === undefined
       ? Promise.reject(new Error('No audio mixer is configured on the server'))
       : mix(exported, wanted, signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]));
@@ -259,7 +277,10 @@ export function createRunner({
       },
     ).finally(() => mixes.delete(pending.jobId));
     if (signal?.aborted === true) return;
-    await record(flowId, nodeId, pending, ended);
+    // The export's render and wait as Studio measured them, and the mix after it.
+    const { exported: part } = pending;
+    const timing = timingOf({ queuedAt: pending.submittedAt, startedAt: part?.startedAt, finishedAt: ended.createdAt, waitMs: part?.waitMs, workMs: part?.runMs, postMs: Date.now() - mixFrom });
+    await record(flowId, nodeId, pending, { ...ended, timing });
     const [file] = ended.assets.flatMap((asset) => (asset.type === 'video' ? [asset.path] : []));
     const taken = nodeIn(await store.get(flowId), nodeId)?.generations.some((one) => one.id === pending.jobId && one.assets.some((asset) => asset.type === 'video' && asset.path === file));
     if (file !== undefined && taken !== true) await discard(file).catch((error: unknown) => console.error(`[runner] removing ${file} failed:`, error));
@@ -283,6 +304,7 @@ export function createRunner({
       }
       const controller = new AbortController();
       asking.set(pending.jobId, { controller, provider: pending.request.params['provider'] });
+      const startedAt = now();
       const asked = llm === undefined
         ? Promise.reject(new Error('No LLM is configured on the server'))
         : llm.complete(pending.request, signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]));
@@ -296,7 +318,8 @@ export function createRunner({
           ? generation(pending.jobId, pending.request, 'cancelled')
           : generation(pending.jobId, pending.request, 'error', [], errorText(error)),
       ).finally(() => asking.delete(pending.jobId));
-      if (signal?.aborted !== true) await record(flowId, nodeId, pending, ended);
+      const timing = timingOf({ queuedAt: pending.submittedAt, startedAt, finishedAt: ended.createdAt });
+      if (signal?.aborted !== true) await record(flowId, nodeId, pending, { ...ended, timing });
     });
   }
 
@@ -553,6 +576,7 @@ export function createRunner({
       return null;
     });
     if (caps === null) return fail(502, 'Studio is unreachable or answered unexpectedly');
+    presets = Object.fromEntries(Object.entries(caps.state.presets).map(([id, preset]) => [id, preset.size]));
     const { node = stored, inputs, problems } = runInputs(flow, nodeId, caps);
     if (problems.length > 0) return refusal(problems);
     // A run without a seed of its own gets a fresh one, so each run is a new take.

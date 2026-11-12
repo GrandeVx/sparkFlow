@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { comfyClient, endedRun, refusalText } from './comfy';
+import { comfyClient, endedRun, refusalText, runTimes } from './comfy';
 import { fakeComfy, ltxEngine } from './comfy.fake';
 
 const params = { engine: 'ltx25', prompt: 'A fox.', negative: '', width: 1280, height: 704, frames: 121, steps: 8, cfg: 1, seed: 7 };
@@ -135,5 +135,25 @@ describe('ComfyUI client', () => {
     stop.abort();
     await expect(cut).rejects.toThrow();
     expect(await readdir(mediaDir)).toEqual([]);
+  });
+});
+
+describe('runTimes', () => {
+  const entry = (cached: string[]) => ({
+    outputs: {},
+    status: {
+      status_str: 'success',
+      completed: true,
+      messages: [
+        ['execution_start', { prompt_id: 'p', timestamp: 1_000 }],
+        ['execution_cached', { nodes: cached, prompt_id: 'p', timestamp: 1_001 }],
+        ['execution_success', { prompt_id: 'p', timestamp: 41_000 }],
+      ],
+    },
+  });
+  it("reads ComfyUI's start and end, and calls a run with nothing cached cold", () => {
+    expect(runTimes(entry([]))).toEqual({ startMs: 1_000, endMs: 41_000, cold: true });
+    expect(runTimes(entry(['1', '2']))).toEqual({ startMs: 1_000, endMs: 41_000, cold: false });
+    expect(runTimes({ outputs: {} })).toEqual({});
   });
 });

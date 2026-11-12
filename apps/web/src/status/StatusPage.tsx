@@ -3,6 +3,7 @@ import { LoaderCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useLlmProviders, useStudioJobs, useTelemetryHistory, useVideoEngines } from '../api/studio';
 import { PageTitle } from '../shell/Shell';
+import { StatsLink } from '../stats/StatsLink';
 import { Chart } from './Chart';
 import { EngineIndicator } from './EngineIndicator';
 import { enginesUp } from './engineUp';
@@ -63,7 +64,14 @@ export function StatusPage() {
 
   return (
     <>
-      <PageTitle aside={<span className="pb-2 text-[13px] text-fg-subtle">{connected ? 'Live from the Spark' : 'Reconnecting to the Spark…'}</span>}>
+      <PageTitle
+        aside={
+          <span className="flex items-center gap-4 pb-2 text-[13px] text-fg-subtle">
+            <StatsLink />
+            {connected ? 'Live from the Spark' : 'Reconnecting to the Spark…'}
+          </span>
+        }
+      >
         Status
       </PageTitle>
       {[...llm, ...(telemetry?.warnings ?? [])].map((warning) => (

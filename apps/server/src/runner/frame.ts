@@ -1,4 +1,4 @@
-import { assetPathSchema, frameArgs, ownMediaName, ownMediaPath, type FrameAt, type Generation, type PendingJob } from '@spark-flow/core';
+import { assetPathSchema, frameArgs, ownMediaName, ownMediaPath, timingOf, type FrameAt, type Generation, type PendingJob } from '@spark-flow/core';
 import { randomBytes } from 'node:crypto';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { ffprobe, ran } from '../ffprobe';
 import type { CommandRunner } from '../llm/command';
 import { refused } from '../studio-client';
-import { generation } from './results';
+import { generation, now } from './results';
 
 // Takes the still at `at` of the clip at `video` and resolves with the still's asset path. Rejects with a reason a
 // node can show; `signal` stops it.
@@ -102,6 +102,7 @@ export function frameRuns({ extract, record, once, signal }: FrameRunOptions): F
         const params = frameParamsSchema.safeParse(request.params);
         const controller = new AbortController();
         taking.set(jobId, controller);
+        const startedAt = now();
         const made = extract === undefined
           ? Promise.reject(new Error('No frame extraction is configured on the server'))
           : params.success
@@ -116,7 +117,8 @@ export function frameRuns({ extract, record, once, signal }: FrameRunOptions): F
               : generation(jobId, request, 'error', [], error instanceof Error ? error.message : String(error));
           },
         ).finally(() => taking.delete(jobId));
-        if (signal?.aborted !== true) await record(flowId, nodeId, pending, ended);
+        const timing = timingOf({ queuedAt: pending.submittedAt, startedAt, finishedAt: ended.createdAt });
+        if (signal?.aborted !== true) await record(flowId, nodeId, pending, { ...ended, timing });
       });
     },
     stop(jobId) {

@@ -5,6 +5,7 @@ import { entrySnapshotSchema, librarySlots } from './library';
 import { looksSchema } from './looks';
 import { inputPort, nodeTypeIds } from './nodes';
 import { studioRequestSchema } from './studio';
+import { runFactsSchema, runTimingSchema } from './timing';
 
 export { idSchema };
 const pointSchema = z.object({ x: z.number(), y: z.number() });
@@ -24,6 +25,9 @@ export const generationSchema = z.object({
   // What went otherwise than asked in a run that still made its result, in words (an engine's clip that keeps its own
   // audio because the original could not be put back).
   note: z.string().optional(),
+  // How long it took and what it made (timing.ts); absent on generations from before they were recorded.
+  timing: runTimingSchema.optional(),
+  facts: runFactsSchema.optional(),
 });
 export type Generation = z.infer<typeof generationSchema>;
 
@@ -37,6 +41,8 @@ export const pendingJobSchema = z.object({
   chain: idSchema.optional(),
   // A request with a `mix` whose Studio job is done: the export's path, whose sound our server is mixing.
   mixing: assetPathSchema.optional(),
+  // The export's own timing, kept while the mix is made, so the generation counts both.
+  exported: runTimingSchema.optional(),
 });
 export type PendingJob = z.infer<typeof pendingJobSchema>;
 

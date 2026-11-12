@@ -13,6 +13,7 @@ import {
   outputType,
   paramValue,
   promptPort,
+  runFacts,
   sizeNote,
   videoEngineOf,
   type FlowNode,
@@ -28,6 +29,8 @@ import { ServiceStrip, useServiceControl } from '../llm/ServiceControl';
 import { PromptEditor } from '../mentions/PromptEditor';
 import { shownGeneration } from '../run/history';
 import { useRuns } from '../run/runs';
+import { NodeEstimate } from '../stats/NodeEstimate';
+import { nodeFacts } from '../stats/nodeFacts';
 import { Tooltip } from '../ui/Tooltip';
 import { upscaleCatalogue, withEngines } from './catalogues';
 import { History } from './History';
@@ -63,6 +66,13 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const count = (...names: string[]) => ports.filter((port) => names.includes(port)).length;
   const refVideos = count('refVideos') > 0;
   const references = count('refs', 'refVideos', 'refAudios');
+  // An Upscale node's clip: the run upstream that made it, whose size and length an estimate needs.
+  const made = useCanvas((state) => {
+    if (type !== 'upscale') return undefined;
+    const source = state.nodes.find((one) => one.id === state.edges.find((e) => e.target === id && e.targetHandle === 'video')?.source)?.data;
+    const ok = source?.generations.filter((one) => one.status === 'ok');
+    return ok?.find((one) => one.id === source?.selected) ?? ok?.at(-1);
+  });
   const viewing = useRuns((state) => state.viewing[id]);
   const run = useNodeRun(id, data);
   const updateNode = useCanvas((state) => state.updateNode);
@@ -108,6 +118,10 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   // Studio's time for the clip, when it measured one for such a clip (a named size, no passes set, no looks).
   const refMedia = count('refVideos', 'refAudios') > 0;
   const seconds = useEstimate(caps && type === 'video' && !engine ? estimateBody(caps, node, { first: count('first') > 0, references, media: refMedia }) : null);
+  // Our own run times, where Studio gives no time.
+  const presets = caps && Object.fromEntries(Object.entries(caps.state.presets).map(([key, preset]) => [key, preset.size]));
+  const clip = made && { ...runFacts(made.request, { presets }), ...made.facts };
+  const facts = typeof seconds === 'number' ? null : nodeFacts(type, data.params, specs, { engine: engine?.id, ports: editing ? ['images'] : ports, caps, clip });
   const negative = data.params['negative'];
   const startFirst =
     engine && (engine.service.state === 'stopped' || engine.service.state === 'failed')
@@ -120,8 +134,10 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
         <LengthControl id={id} params={data.params} spec={engine || !caps ? steps : { ...steps, default: engineSteps(caps, data.params, references > 0) }} name="steps" label="Steps" unit="steps" />
       )}
       {type === 'video' && !engine && <LooksPicker id={id} looks={looks} recipes={recipes} />}
-      {typeof seconds === 'number' && (
+      {typeof seconds === 'number' ? (
         <span className="px-2 text-[13px] text-fg-subtle">about {Math.max(1, Math.round(seconds / 60))} min</span>
+      ) : (
+        <NodeEstimate facts={facts} />
       )}
       {options && !engine && <SamplingControl id={id} params={data.params} ranges={ranges} title="More settings" />}
       {engine && (

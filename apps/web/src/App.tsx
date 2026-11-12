@@ -7,6 +7,7 @@ import { EntryPage } from './library/EntryPage';
 import { LibraryPage } from './library/LibraryPage';
 import { ModelsPage } from './models/ModelsPage';
 import { NotFound } from './shell/NotFound';
+import { StatsPage } from './stats/StatsPage';
 import { Shell } from './shell/Shell';
 import { useStudioEvents } from './status/live';
 import { StatusPage } from './status/StatusPage';
@@ -42,6 +43,7 @@ function Switches() {
             <Route path="/places/:id">{({ id }) => <EntryPage key={id} kind="place" id={id} />}</Route>
             <Route path="/models" component={ModelsPage} />
             <Route path="/status" component={StatusPage} />
+            <Route path="/stats" component={StatsPage} />
             <Route component={NotFound} />
           </Switch>
         </Shell>

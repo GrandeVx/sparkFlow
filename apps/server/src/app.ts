@@ -18,6 +18,7 @@ import { memoryRelease } from './memory';
 import { studioProxy } from './proxy';
 import type { Runner } from './runner/runner';
 import type { Services } from './services/service';
+import { statsRoute, type RunStats } from './stats';
 import { webApp } from './static';
 import { thumbRoute, type Thumbs } from './thumbs';
 
@@ -42,9 +43,11 @@ type AppOptions = {
   media?: { dir: string; run: CommandRunner };
   // Small WebP copies of pictures and of clips' first frames, at /app-api/thumbs (see thumbs.ts).
   thumbs?: Thumbs;
+  // How long runs took, at /app-api/stats.
+  stats?: RunStats;
 };
 
-export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, webDir, media, thumbs }: AppOptions): Hono {
+export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, webDir, media, thumbs, stats }: AppOptions): Hono {
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
@@ -62,6 +65,7 @@ export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flo
   }
 
   if (thumbs !== undefined) app.get('/app-api/thumbs', thumbRoute(thumbs));
+  if (stats !== undefined) app.get('/app-api/stats', statsRoute(stats));
 
   const forward = studioProxy(studioUrl, fetchFn);
   for (const route of studioRoutes) {

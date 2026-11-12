@@ -144,10 +144,16 @@ describe('runner: a run', () => {
     expect((await nodeOf())?.submitting).toBeUndefined();
     expect((await store.get(flowId))?.studioVersion).toBe('4.4.1');
 
+    // Studio's own moments time the run: 2 s waiting, 21.5 s rendering.
+    studio.set('job-1', { created: 1_800_000_000, started: 1_800_000_002, finished: 1_800_000_023.5 });
     done('job-1');
     await vi.waitFor(async () => expect((await nodeOf())?.pendingJob).toBeUndefined());
     expect((await nodeOf())?.generations).toEqual([
-      { id: 'job-1', createdAt: expect.any(String), inputsHash: expect.any(String), status: 'ok', request: scout, assets: [{ type: 'image', path: 'scouts/job-1/scout_s42.png' }] },
+      {
+        id: 'job-1', createdAt: expect.any(String), inputsHash: expect.any(String), status: 'ok', request: scout, assets: [{ type: 'image', path: 'scouts/job-1/scout_s42.png' }],
+        timing: { queuedAt: expect.any(String), startedAt: '2027-01-15T08:00:02.000Z', finishedAt: expect.any(String), waitMs: 2000, runMs: 21_500 },
+        facts: { kind: 'scout', engine: 'qwen', width: 1344, height: 768, count: 1 },
+      },
     ]);
   });
 

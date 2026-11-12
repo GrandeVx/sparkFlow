@@ -81,6 +81,22 @@ export function endedRun(entry: ComfyEntry, node: string, label: string): Ended 
   return file === undefined ? { ok: false, cancelled: false, error: `${label} finished without a video` } : { ok: true, file };
 }
 
+// When the run began and ended on ComfyUI's clock (ms), and whether it was cold: a first run after ComfyUI started
+// has nothing cached, a later one of the same workflow has its model loaders cached.
+const momentSchema = z.looseObject({ timestamp: z.number().positive() });
+export function runTimes(entry: ComfyEntry): { startMs?: number; endMs?: number; cold?: boolean } {
+  const messages = entry.status?.messages ?? [];
+  const event = (name: string) => messages.find((one) => one[0] === name)?.[1];
+  const startMs = momentSchema.safeParse(event('execution_start')).data?.timestamp;
+  const endMs = momentSchema.safeParse(event('execution_success')).data?.timestamp;
+  const cached = z.looseObject({ nodes: z.array(z.unknown()) }).safeParse(event('execution_cached')).data?.nodes;
+  return {
+    ...(startMs === undefined ? {} : { startMs }),
+    ...(endMs === undefined || startMs === undefined || endMs < startMs ? {} : { endMs }),
+    ...(cached === undefined ? {} : { cold: cached.length === 0 }),
+  };
+}
+
 const reachTimeout = 2_000;
 const readTimeout = 10_000;
 // A submit sends the whole workflow and ComfyUI checks it before it answers.

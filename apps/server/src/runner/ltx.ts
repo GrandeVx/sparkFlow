@@ -1,7 +1,7 @@
-import { ltxOutputNode, ltxParamsSchema, ltxWorkflow, uploadSuffixes, type Generation, type LtxParams, type PendingJob, type VideoEngine } from '@spark-flow/core';
+import { ltxOutputNode, ltxParamsSchema, ltxWorkflow, timingOf, uploadSuffixes, type Generation, type LtxParams, type PendingJob, type VideoEngine } from '@spark-flow/core';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { comfySubmitTimeout, endedRun, type ComfyClient } from '../engines/comfy';
+import { comfySubmitTimeout, endedRun, runTimes, type ComfyClient } from '../engines/comfy';
 import type { SoundRestorer } from './mix';
 import { ageMs, generation } from './results';
 
@@ -75,7 +75,23 @@ export function ltxRuns({ comfy, input, restore, record, once, pollMs, maxPendin
   };
   const logged = (jobId: string) => (error: unknown) => console.error(`[runner] cancelling ${jobId} failed:`, error);
 
+  // The run's generation, timed by ComfyUI's own moments; saving the clip and its sound count as what came after.
   async function ended(pending: PendingJob, engine: VideoEngine, outcome: Parameters<typeof endedRun>[0]): Promise<Generation> {
+    const seen = Date.now();
+    const made = await saved(pending, engine, outcome);
+    const { startMs, endMs, cold } = runTimes(outcome);
+    const timing = timingOf({
+      queuedAt: pending.submittedAt,
+      startedAt: startMs === undefined ? undefined : new Date(startMs).toISOString(),
+      finishedAt: made.createdAt,
+      workMs: startMs === undefined || endMs === undefined ? undefined : endMs - startMs,
+      postMs: Date.now() - seen,
+      cold,
+    });
+    return { ...made, timing };
+  }
+
+  async function saved(pending: PendingJob, engine: VideoEngine, outcome: Parameters<typeof endedRun>[0]): Promise<Generation> {
     const result = endedRun(outcome, ltxOutputNode, engine.label);
     const { jobId, request } = pending;
     if (cancelled.has(jobId)) return generation(jobId, request, 'cancelled');

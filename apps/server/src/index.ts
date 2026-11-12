@@ -18,6 +18,7 @@ import { createMixer, createSoundRestorer, discarder } from './runner/mix';
 import { inputReader, ownFile, ownUploader } from './runner/own';
 import { createRunner } from './runner/runner';
 import { createServices } from './services/service';
+import { createRunStats } from './stats';
 import { studioClient } from './studio-client';
 import { sweepMedia } from './sweep';
 import { createThumbs } from './thumbs';
@@ -32,6 +33,9 @@ const shutdown = new AbortController();
 function start() {
   const config = loadConfig(process.env);
   const store = createFlowStore(config.dataDir);
+  // The library's pictures: their own flows (one per entry, under <DATA_DIR>/library) and runner, sharing the store
+  // and so its locks.
+  const pictures = createFlowStore(path.join(config.dataDir, 'library'));
   const studio = studioClient(config.studioUrl, fetch);
   const file = loadServices(config.llmProvidersFile);
   // A Composition's mix runs ffmpeg and ffprobe from the server's own PATH, into <DATA_DIR>/media; an engine's clips
@@ -53,11 +57,14 @@ function start() {
   // An engine's run is given its pictures and sound from Studio's files or ours.
   const ltxInput = inputReader(config.studioUrl, fetch, mediaDir);
   const ltxSound = createSoundRestorer({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
-  const runner = createRunner({ store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame, ltxInput, ltxSound });
-  // The library's pictures: their own flows (one per entry, under <DATA_DIR>/library) and runner, sharing the store
-  // and so its locks.
-  const pictures = createFlowStore(path.join(config.dataDir, 'library'));
-  const pictureRunner = createRunner({ store: pictures, studio, signal: shutdown.signal, studioBlocked, named: entryNamed });
+  // The run statistics are computed again once a run is recorded or a generation deleted.
+  const stats = createRunStats({
+    stores: [store, pictures],
+    presets: async () => Object.fromEntries(Object.entries((await studio.capabilities()).state.presets).map(([id, preset]) => [id, preset.size])),
+  });
+  const recorded = () => stats.invalidate();
+  const runner = createRunner({ recorded, store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame, ltxInput, ltxSound });
+  const pictureRunner = createRunner({ recorded, store: pictures, studio, signal: shutdown.signal, studioBlocked, named: entryNamed });
   const library = {
     characters: createEntryStore(config.dataDir, 'characters', characterSchema),
     places: createEntryStore(config.dataDir, 'places', placeSchema),
@@ -89,8 +96,11 @@ function start() {
       ),
       atStart && thumbs.prune(true).catch((error: unknown) => console.error('[thumbs] pruning failed:', error)),
     ]);
-  const deleted = () => void sweep();
-  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmServices: services, comfy, media: { dir: mediaDir, run: media }, thumbs });
+  const deleted = () => {
+    stats.invalidate();
+    void sweep();
+  };
+  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmServices: services, comfy, media: { dir: mediaDir, run: media }, thumbs, stats });
   return { config, app, runners: [runner, pictureRunner], sweep };
 }
 
