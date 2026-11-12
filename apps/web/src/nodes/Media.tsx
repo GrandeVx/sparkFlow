@@ -6,6 +6,7 @@ import { claim, release } from '../audio/player';
 import { useCanvas } from '../canvas/store';
 import { runNode } from '../run/runs';
 import { Picture } from './Picture';
+import { useThumb } from './thumbs';
 import { Tooltip } from '../ui/Tooltip';
 
 // A player's events that keep one sound playing at a time on the page.
@@ -24,7 +25,7 @@ export function Media({ asset, frameFrom }: { asset: MediaAsset; frameFrom?: str
     case 'image':
       return <Picture path={asset.path} width={PICTURE_WIDTH} className="block max-h-[560px] w-full bg-media object-contain" />;
     case 'video':
-      return frameFrom === undefined ? <Video src={src} /> : <FramedVideo src={src} from={frameFrom} />;
+      return frameFrom === undefined ? <Video path={asset.path} /> : <FramedVideo path={asset.path} from={frameFrom} />;
     case 'audio':
       return (
         <div className="bg-media px-3 py-3">
@@ -34,13 +35,28 @@ export function Media({ asset, frameFrom }: { asset: MediaAsset; frameFrom?: str
   }
 }
 
-const Video = ({ src, video }: { src: string; video?: Ref<HTMLVideoElement> }) => (
-  <video ref={video} src={src} controls loop playsInline preload="metadata" {...oneAtATime} className="nodrag block max-h-[560px] w-full bg-media" />
-);
+// A player shows its clip's first frame as a thumb (thumbs.ts) and reads nothing of the clip until it is played; without
+// a thumb, it reads the clip's start for its first frame and length.
+function Video({ path, video }: { path: string; video?: Ref<HTMLVideoElement> }) {
+  const poster = useThumb(path, PICTURE_WIDTH);
+  return (
+    <video
+      ref={video}
+      src={fileUrl(path)}
+      poster={poster ?? undefined}
+      controls
+      loop
+      playsInline
+      preload={poster === null ? 'metadata' : 'none'}
+      {...oneAtATime}
+      className="nodrag block max-h-[560px] w-full bg-media"
+    />
+  );
+}
 
 // A clip with "Use this frame" over its player (on hover or focus): a Frame node beside the clip's node, taking the
 // still where the player is (the last frame at its end), which runs at once.
-function FramedVideo({ src, from }: { src: string; from: string }) {
+function FramedVideo({ path, from }: { path: string; from: string }) {
   const video = useRef<HTMLVideoElement>(null);
   const take = () => {
     const player = video.current;
@@ -50,7 +66,7 @@ function FramedVideo({ src, from }: { src: string; from: string }) {
   };
   return (
     <div className="group/player relative">
-      <Video src={src} video={video} />
+      <Video path={path} video={video} />
       <Tooltip label="Use this frame">
         <button
           type="button"

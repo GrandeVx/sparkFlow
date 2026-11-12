@@ -1,67 +1,41 @@
 import { useEffect, useState } from 'react';
 
-// Studio's pictures are full size (4096 px wide, about 12 MB): drawn at a node's width, dozens of them make every
-// frame of a pan or a drag slow, so the canvas shows each one through a copy `width` px wide, made once per page.
-const thumbs = new Map<string, Promise<string>>();
+// Studio's pictures are full size (4096 px wide, about 12 MB): the canvas shows each one, and each clip's first frame,
+// through a small WebP the server makes once (apps/server thumbs.ts) at 96, 384 or 1024 px wide, which the browser
+// keeps for good.
+export const thumbUrl = (path: string, width: number) => `/app-api/thumbs?${new URLSearchParams({ path, w: String(width) })}`;
 
-// Pictures being made at once: each holds a full decoded picture for a moment.
-const AT_ONCE = 2;
-let running = 0;
-const waiting: (() => void)[] = [];
-async function limited<T>(task: () => Promise<T>): Promise<T> {
-  // A finished task hands its place to the next one waiting, so no new task slips in between.
-  if (running >= AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
-  else running += 1;
-  try {
-    return await task();
-  } finally {
-    const next = waiting.shift();
-    if (next === undefined) running -= 1;
-    else next();
-  }
-}
+const thumbs = new Map<string, Promise<string | null>>();
 
-async function make(src: string, width: number): Promise<string> {
-  const res = await fetch(src);
-  if (!res.ok) throw new Error(`reading ${src} failed (${res.status})`);
-  const bitmap = await createImageBitmap(await res.blob());
-  try {
-    if (bitmap.width <= width) return src;
-    const canvas = new OffscreenCanvas(width, Math.max(1, Math.round((bitmap.height * width) / bitmap.width)));
-    const context = canvas.getContext('2d');
-    if (context === null) return src;
-    context.imageSmoothingQuality = 'high';
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return URL.createObjectURL(await canvas.convertToBlob({ type: 'image/webp', quality: 0.85 }));
-  } finally {
-    bitmap.close();
-  }
-}
-
-// The URL of picture `src` at most `width` px wide; `src` itself when it is no wider, or when it cannot be made.
-export function thumbUrl(src: string, width: number): Promise<string> {
-  const key = `${width} ${src}`;
-  const known = thumbs.get(key);
+// The thumb's URL once the browser holds it, or null when the server has none (the page shows the file itself).
+export function loadThumb(path: string, width: number): Promise<string | null> {
+  const url = thumbUrl(path, width);
+  const known = thumbs.get(url);
   if (known !== undefined) return known;
-  const made = limited(() => make(src, width)).catch((error: unknown) => {
-    console.warn('[thumbs] showing the full picture:', error);
-    return src;
+  const loaded = new Promise<string | null>((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(url);
+    image.onerror = () => {
+      console.warn(`[thumbs] no thumbnail of ${path}, showing the file itself`);
+      resolve(null);
+    };
+    image.src = url;
   });
-  thumbs.set(key, made);
-  return made;
+  thumbs.set(url, loaded);
+  return loaded;
 }
 
-// `src` at most `width` px wide, once made; undefined until then, and while `src` is null.
-export function useThumb(src: string | null, width: number): string | undefined {
-  const [shown, setShown] = useState<{ key: string; url: string } | null>(null);
-  const key = `${width} ${src}`;
+// The thumb of `path` at `width`: undefined until it is loaded (and while `path` is null), null when there is none.
+export function useThumb(path: string | null, width: number): string | null | undefined {
+  const [shown, setShown] = useState<{ key: string; url: string | null } | null>(null);
+  const key = `${width} ${path}`;
   useEffect(() => {
-    if (src === null) return;
+    if (path === null) return;
     let live = true;
-    void thumbUrl(src, width).then((url) => live && setShown({ key, url }));
+    void loadThumb(path, width).then((url) => live && setShown({ key, url }));
     return () => {
       live = false;
     };
-  }, [key, src, width]);
+  }, [key, path, width]);
   return shown?.key === key ? shown.url : undefined;
 }

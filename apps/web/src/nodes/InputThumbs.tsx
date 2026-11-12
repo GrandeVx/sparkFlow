@@ -6,6 +6,7 @@ import { useCanvas } from '../canvas/store';
 import { Tooltip } from '../ui/Tooltip';
 import { connectedInputs } from './connected';
 import { Picture } from './Picture';
+import { useThumb } from './thumbs';
 
 const tile = 'size-8 rounded-md border-[1.5px] border-white/80 object-cover shadow-float';
 
@@ -27,7 +28,7 @@ export function InputThumbs({ nodeId }: { nodeId: string }) {
             {asset?.type === 'image' ? (
               <Picture path={asset.path} width={96} className={tile} />
             ) : asset?.type === 'video' ? (
-              <video src={fileUrl(asset.path)} muted preload="metadata" className={tile} />
+              <ClipTile path={asset.path} />
             ) : (
               <span className={`${tile} flex items-center justify-center text-fg/90 ${portBg[type]}`}>
                 <Icon className="size-3.5" strokeWidth={2} />
@@ -48,4 +49,10 @@ export function InputThumbs({ nodeId }: { nodeId: string }) {
       })}
     </div>
   );
+}
+
+// A clip's first frame, as the server's thumb; without one, the clip's start, read for it.
+function ClipTile({ path }: { path: string }) {
+  const poster = useThumb(path, 96);
+  return <video src={fileUrl(path)} poster={poster ?? undefined} muted preload={poster === null ? 'metadata' : 'none'} className={tile} />;
 }

@@ -1,52 +1,40 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { thumbUrl } from './thumbs';
+import { loadThumb, thumbUrl } from './thumbs';
 
-const widths: Record<string, number> = { '/files/big.png': 4096, '/files/small.png': 512 };
-let fetched: string[] = [];
-let drawn: { width: number; height: number }[] = [];
+let loaded: string[] = [];
 
 beforeEach(() => {
-  fetched = [];
-  drawn = [];
+  loaded = [];
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  vi.stubGlobal('fetch', (url: string) => {
-    fetched = [...fetched, url];
-    return Promise.resolve(url in widths ? new Response(url) : new Response('', { status: 404 }));
-  });
-  vi.stubGlobal('createImageBitmap', async (blob: Blob) => {
-    const width = widths[await blob.text()] ?? 0;
-    return { width, height: (width * 9) / 16, close: () => undefined };
-  });
+  // A fake Image: the server has a thumb of every path but `missing.png`.
   vi.stubGlobal(
-    'OffscreenCanvas',
+    'Image',
     class {
-      constructor(
-        readonly width: number,
-        readonly height: number,
-      ) {
-        drawn = [...drawn, { width, height }];
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(url: string) {
+        loaded = [...loaded, url];
+        queueMicrotask(() => (url.includes('missing') ? this.onerror?.() : this.onload?.()));
       }
-      getContext = () => ({ drawImage: () => undefined });
-      convertToBlob = () => Promise.resolve(new Blob(['webp']));
     },
   );
-  vi.stubGlobal('URL', { createObjectURL: () => 'blob:thumb' });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-describe('canvas pictures through a smaller copy', () => {
-  it('makes a full-size picture smaller once, keeping its shape, and gives a small one as it is', async () => {
-    expect(await thumbUrl('/files/big.png', 1024)).toBe('blob:thumb');
-    expect(drawn).toEqual([{ width: 1024, height: 576 }]);
-    expect(await thumbUrl('/files/big.png', 1024)).toBe('blob:thumb');
-    expect(fetched).toEqual(['/files/big.png']);
-    expect(await thumbUrl('/files/small.png', 1024)).toBe('/files/small.png');
+describe('canvas pictures through the server thumbs', () => {
+  it('asks the server for a path at a width, once per page', async () => {
+    const url = thumbUrl('renders/a b.png', 1024);
+    expect(url).toBe('/app-api/thumbs?path=renders%2Fa+b.png&w=1024');
+    expect(await loadThumb('renders/a b.png', 1024)).toBe(url);
+    expect(await loadThumb('renders/a b.png', 1024)).toBe(url);
+    expect(await loadThumb('@media/mix-a.mp4', 96)).toBe('/app-api/thumbs?path=%40media%2Fmix-a.mp4&w=96');
+    expect(loaded).toEqual([url, '/app-api/thumbs?path=%40media%2Fmix-a.mp4&w=96']);
   });
 
-  it('shows the picture itself when it cannot read it', async () => {
-    expect(await thumbUrl('/files/missing.png', 96)).toBe('/files/missing.png');
+  it('gives null when the server has no thumb, so the page shows the file itself', async () => {
+    expect(await loadThumb('renders/missing.png', 96)).toBeNull();
   });
 });

@@ -19,6 +19,7 @@ import { studioProxy } from './proxy';
 import type { Runner } from './runner/runner';
 import type { Services } from './services/service';
 import { webApp } from './static';
+import { thumbRoute, type Thumbs } from './thumbs';
 
 type AppOptions = {
   studioUrl: string;
@@ -39,9 +40,11 @@ type AppOptions = {
   // Our own files (a mixed Composition, an engine's clip), served at /app-api/media/<name>, and what ffprobe says of
   // one at /app-api/media/<name>/probe (`run` runs it).
   media?: { dir: string; run: CommandRunner };
+  // Small WebP copies of pictures and of clips' first frames, at /app-api/thumbs (see thumbs.ts).
+  thumbs?: Thumbs;
 };
 
-export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, webDir, media }: AppOptions): Hono {
+export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, webDir, media, thumbs }: AppOptions): Hono {
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
@@ -57,6 +60,8 @@ export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flo
     app.get('/app-api/media/:name', mediaFiles(media.dir));
     app.get('/app-api/media/:name/probe', mediaProbe(media.dir, media.run));
   }
+
+  if (thumbs !== undefined) app.get('/app-api/thumbs', thumbRoute(thumbs));
 
   const forward = studioProxy(studioUrl, fetchFn);
   for (const route of studioRoutes) {

@@ -5,6 +5,7 @@ import type { Server } from 'node:http';
 import path from 'node:path';
 import { createApp } from './app';
 import { loadConfig } from './config';
+import { studioDownload } from './download';
 import { comfyClient } from './engines/comfy';
 import { engineService } from './engines/routes';
 import { createFlowStore } from './flows/store';
@@ -19,6 +20,7 @@ import { createRunner } from './runner/runner';
 import { createServices } from './services/service';
 import { studioClient } from './studio-client';
 import { sweepMedia } from './sweep';
+import { createThumbs } from './thumbs';
 
 // A config the server cannot start with exits with 78 (EX_CONFIG): systemd does not restart it (see deploy/).
 const EX_CONFIG = 78;
@@ -71,14 +73,21 @@ function start() {
     runs,
     run: runCommand,
   });
+  // The canvas's pictures as small copies, kept in <DATA_DIR>/thumbs: a picture or a clip is downloaded from Studio
+  // once (at most 512 MB, in 5 min), and our own files are read where they are.
+  const thumbsDir = path.join(config.dataDir, 'thumbs');
+  const thumbs = createThumbs({ dir: thumbsDir, mediaDir, download: studioDownload(config.studioUrl, fetch, 5 * 60_000, 512 * 2 ** 20), run: media });
   // Our own files nothing names any more go once a flow or a generation is deleted (see sweep.ts).
   const sweep = (atStart = false) =>
-    sweepMedia({ dataDir: config.dataDir, mediaDir, atStart }).then(
-      (removed) => removed.length > 0 && console.info(`[media] removed ${removed.length} unused file(s): ${removed.join(', ')}`),
-      (error: unknown) => console.error('[media] sweeping the media folder failed:', error),
-    );
+    Promise.all([
+      sweepMedia({ dataDir: config.dataDir, mediaDir, thumbsDir, atStart }).then(
+        (removed) => removed.length > 0 && console.info(`[media] removed ${removed.length} unused file(s): ${removed.join(', ')}`),
+        (error: unknown) => console.error('[media] sweeping the media folder failed:', error),
+      ),
+      atStart && thumbs.prune(true).catch((error: unknown) => console.error('[thumbs] pruning failed:', error)),
+    ]);
   const deleted = () => void sweep();
-  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmServices: services, comfy, media: { dir: mediaDir, run: media } });
+  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmServices: services, comfy, media: { dir: mediaDir, run: media }, thumbs });
   return { config, app, runners: [runner, pictureRunner], sweep };
 }
 

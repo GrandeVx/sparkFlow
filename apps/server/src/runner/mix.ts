@@ -1,11 +1,8 @@
 import { mixArgs, ownMediaName, ownMediaPath, uploadSuffixes, type Mix } from '@spark-flow/core';
 import { randomBytes } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import type { ReadableStream } from 'node:stream/web';
+import { studioDownload } from '../download';
 import { ffprobe, ran } from '../ffprobe';
 import type { CommandRunner } from '../llm/command';
 
@@ -34,8 +31,6 @@ function suffixOf(path: string): string {
   return suffix;
 }
 
-const gigabytes = (bytes: number) => `${Math.round(bytes / 2 ** 30)} GB`;
-
 // A mix runs in our own process on the machine our server is on: the export and the sounds are downloaded through
 // Studio's `/files/` (as the page plays them; our own files are read where they are), ffmpeg mixes them in a work
 // folder that is removed in the end, and the result is moved into the media folder under a new name. The first
@@ -44,26 +39,7 @@ export function createMixer({ studioUrl, fetch: fetchFn, mediaDir: given, run, t
   // ffmpeg runs in another folder (CommandRunner): every path it is given is absolute.
   const mediaDir = resolve(given);
 
-  const download = async (path: string, file: string, signal: AbortSignal) => {
-    const url = `${studioUrl}/files/${path.split('/').map(encodeURIComponent).join('/')}`;
-    const timer = AbortSignal.timeout(timeoutMs);
-    const within = AbortSignal.any([signal, timer]);
-    try {
-      const res = await fetchFn(url, { redirect: 'manual', signal: within });
-      if (!res.ok || res.body === null) throw new Error(`Studio answered ${res.status} for /files/${path}`);
-      let bytes = 0;
-      const capped = new Transform({
-        transform(chunk: Buffer, _encoding, done) {
-          bytes += chunk.length;
-          done(bytes > maxBytes ? new Error(`/files/${path} is larger than ${gigabytes(maxBytes)}`) : null, chunk);
-        },
-      });
-      await pipeline(Readable.fromWeb(res.body as ReadableStream<Uint8Array>), capped, createWriteStream(file), { signal: within });
-    } catch (error) {
-      if (timer.aborted && !signal.aborted) throw new Error(`Downloading /files/${path} took longer than ${timeoutMs / 60_000} min`, { cause: error });
-      throw error;
-    }
-  };
+  const download = studioDownload(studioUrl, fetchFn, timeoutMs, maxBytes);
 
   return async (exported, mix, signal) => {
     const stop = new AbortController();
