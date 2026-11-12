@@ -100,6 +100,25 @@ describe('runner: a run', () => {
     expectIdle(await nodeOf());
   });
 
+  it('checks again once its marker is written: blocked meanwhile, it clears the marker and sends nothing', async () => {
+    const loaded = 'LTX-2.5 is loaded, so Studio cannot run now: stop it on a Video node to free the memory';
+    const seen: (string | undefined)[] = [];
+    const runner = runnerOf({ studioBlocked: async () => (seen.push((await nodeOf())?.submitting?.token), seen.length === 1 ? null : loaded) });
+    expect(await runner.run(flowId, 'i')).toEqual({ status: 409, body: { error: loaded } });
+    expect(seen).toEqual([undefined, 'tok1']);
+    expect(studio.sent).toEqual([]);
+    expectIdle(await nodeOf());
+  });
+
+  it('asks Studio to write no prompt while it must not be given work', async () => {
+    const mara = characterNode('m', 'Mara', ['faces/m.png']);
+    await seed([mara, node('v', 'video', { prompt: '{{edge:m-v-refs}} waves', params: { seed: 1 } })], [edge('m', 'v', 'refs')]);
+    let composed = 0;
+    const counting = { ...studio.client, compose: async () => ((composed += 1), { ok: true as const, prompt: 'x' }) };
+    expect(await runnerOf({ studio: counting, studioBlocked: async () => 'LTX-2.5 is loaded' }).run(flowId, 'v')).toEqual({ status: 409, body: { error: 'LTX-2.5 is loaded' } });
+    expect(composed).toBe(0);
+  });
+
   it('tells what of ours is in Studio: a pending job or a submit', async () => {
     const runner = runnerOf();
     expect(await runner.studioActivity()).toBeNull();

@@ -1,6 +1,7 @@
 import type { Flow, FlowNode } from '@spark-flow/core';
 import { caps, edge, flow as makeFlow, node, pictureNode } from '@spark-flow/core/fixtures';
 import { mkdtemp, readdir } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +9,9 @@ import { comfyClient } from '../engines/comfy';
 import { fakeComfy, ltxEngine } from '../engines/comfy.fake';
 import { createFlowStore, type FlowStore } from '../flows/store';
 import type { StudioClient } from '../studio-client';
-import { createRunner } from './runner';
+import { engineService } from '../engines/routes';
+import { createServices } from '../services/service';
+import { createRunner, type Runner } from './runner';
 
 // A Studio that must not be asked anything: an LTX run needs none of it.
 const studio = new Proxy({} as StudioClient, {
@@ -22,7 +25,7 @@ let flowId = '';
 let stopped = new AbortController();
 
 const runnerOf = (over: Partial<Parameters<typeof createRunner>[0]> = {}) =>
-  createRunner({ store, studio, comfy: comfyClient([ltxEngine], comfy.fetchFn, mediaDir), pollMs: 1, seed: () => 42, signal: stopped.signal, ...over });
+  createRunner({ store, studio, comfy: comfyClient([ltxEngine], comfy.fetchFn, mediaDir), pollMs: 1, seed: () => 42, signal: stopped.signal, ltxLookupForMs: 0, ...over });
 const nodeOf = async (id = 'v'): Promise<FlowNode | undefined> => (await store.get(flowId))?.nodes.find((one) => one.id === id);
 const promptId = async () => (await nodeOf())?.pendingJob?.jobId.replace(/^ltx-/, '') ?? '';
 const ltxNode = (params = {}, extra: Partial<FlowNode> = {}) => node('v', 'video', { prompt: 'A fox in the snow.', params: { quality: 'ltx25', ...params }, ...extra });
@@ -99,28 +102,125 @@ describe('runner: a Video node on LTX-2.5', () => {
     await vi.waitFor(async () => expect((await nodeOf())?.generations).toMatchObject([{ status: 'error', error: 'KSampler failed: Allocation on device' }]));
   });
 
-  it('cancels a queued run by taking it out and a running one by interrupting it, both recorded as cancelled', async () => {
+  it('cancels a queued run by taking it out and a running one by interrupting it, both recorded once ComfyUI confirms', async () => {
     const runner = runnerOf();
     await runner.run(flowId, 'v');
     expect(await runner.cancel(flowId, 'v')).toMatchObject({ status: 202 });
-    await vi.waitFor(async () => expect((await nodeOf())?.generations).toMatchObject([{ status: 'cancelled' }]));
+    expect((await nodeOf())?.generations).toMatchObject([{ status: 'cancelled' }]);
     expect(comfy.queued()).toEqual([]);
 
     await runner.run(flowId, 'v');
-    comfy.run(await promptId());
+    const id = await promptId();
+    comfy.run(id);
     await runner.cancel(flowId, 'v');
-    await vi.waitFor(async () => expect((await nodeOf())?.generations).toMatchObject([{ status: 'cancelled' }, { status: 'cancelled' }]));
-    expect(comfy.calls.filter((call) => call.path === '/interrupt')).toHaveLength(1);
+    expect((await nodeOf())?.generations).toMatchObject([{ status: 'cancelled' }, { status: 'cancelled' }]);
+    expect(comfy.calls.filter((call) => call.path === `/api/jobs/${id}/cancel`)).toHaveLength(1);
+    const place = await comfyClient([ltxEngine], comfy.fetchFn, mediaDir).where(ltxEngine, id);
+    expect(place).toMatchObject({ state: 'done', entry: { status: { messages: expect.arrayContaining([['execution_interrupted', { node_id: '8' }]]) } } });
   });
 
-  it("cancels its runs for a stop of the engine, which may cut ComfyUI off before it answers", async () => {
+  it('keeps following a run ComfyUI could not cancel and says why; a run that ended first keeps how it ended', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const runner = runnerOf();
+    await runner.run(flowId, 'v');
+    const id = await promptId();
+    comfy.run(id);
+    comfy.state.cancelFails = true;
+    expect(await runner.cancel(flowId, 'v')).toEqual({ status: 502, body: { error: 'The video engine did not cancel the run: LTX-2.5 answered 500 to the cancel' } });
+    expect((await nodeOf())?.pendingJob?.jobId).toBe(`ltx-${id}`);
+    expect(runner.runsOn('ltx25')).toBe(1);
+    // It ends as a second try is sent: ComfyUI has nothing left to cancel, and how it ended is recorded, not a cancel.
+    comfy.state.cancelFails = false;
+    comfy.fail(id, 'Allocation on device');
+    expect([202, 409]).toContain((await runner.cancel(flowId, 'v')).status);
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toMatchObject([{ status: 'error', error: 'KSampler failed: Allocation on device' }]));
+  });
+
+  it('stops saving the clip of a run cancelled while it downloads, and keeps no file', async () => {
+    comfy.state.endless = true;
+    const runner = runnerOf();
+    await runner.run(flowId, 'v');
+    const id = await promptId();
+    comfy.run(id);
+    comfy.succeed(id);
+    await vi.waitFor(() => expect(comfy.calls.some((call) => call.path.startsWith('/view'))).toBe(true));
+    expect(await runner.cancel(flowId, 'v')).toMatchObject({ status: 202 });
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toMatchObject([{ status: 'cancelled' }]));
+    await vi.waitFor(async () => expect(runner.runsOn('ltx25')).toBe(0));
+    expect(await readdir(mediaDir)).toEqual([]);
+  });
+
+  it('records a run cancelled while queued as cancelled, also after a restart of our server', async () => {
+    await runnerOf().run(flowId, 'v');
+    expect(await runnerOf().cancel(flowId, 'v')).toMatchObject({ status: 202 });
+    stopped.abort();
+    stopped = new AbortController();
+    await runnerOf().reattach();
+    expect((await nodeOf())?.generations).toMatchObject([{ status: 'cancelled' }]);
+    expect((await nodeOf())?.pendingJob).toBeUndefined();
+  });
+
+  it('cancels its runs for a stop of the engine, recorded once ComfyUI confirms', async () => {
+    const runner = runnerOf();
+    await runner.run(flowId, 'v');
+    const id = await promptId();
+    comfy.run(id);
+    runner.cancelRunsOn('ltx25');
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toMatchObject([{ status: 'cancelled' }]));
+    expect(comfy.calls.filter((call) => call.path === `/api/jobs/${id}/cancel`)).toHaveLength(1);
+    expect((await comfyClient([ltxEngine], comfy.fetchFn, mediaDir).where(ltxEngine, id)).state).toBe('done');
+  });
+
+  it('records a run cut off by the stop of the engine as cancelled, when ComfyUI goes before it confirms', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const runner = runnerOf();
     await runner.run(flowId, 'v');
     comfy.run(await promptId());
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    comfy.state.cancelFails = true;
     runner.cancelRunsOn('ltx25');
     comfy.state.up = false;
     await vi.waitFor(async () => expect((await nodeOf())?.generations).toMatchObject([{ status: 'cancelled' }]));
+  });
+
+  it('gives a run up when the engine stays silent, and cancels it should ComfyUI come back with it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const runner = runnerOf({ ltxSilentForMs: 1000 });
+    await runner.run(flowId, 'v');
+    const id = await promptId();
+    comfy.run(id);
+    comfy.state.up = false;
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toMatchObject([{ status: 'error', error: 'LTX-2.5 stopped answering, so the run was given up' }]), { timeout: 5000, interval: 10 });
+    expect(comfy.calls.some((call) => call.path === `/api/jobs/${id}/cancel`)).toBe(true);
+    comfy.state.up = true;
+    await vi.waitFor(async () => expect((await comfyClient([ltxEngine], comfy.fetchFn, mediaDir).where(ltxEngine, id)).state).toBe('done'));
+    expect(runner.runsOn('ltx25')).toBe(0);
+  });
+
+  it('waits for a run whose submit got no clear answer; one that never comes is an error, and is cancelled if it comes late', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    comfy.state.holdSubmits = true;
+    const runner = runnerOf({ ltxLookupForMs: 60_000 });
+    expect(await runner.run(flowId, 'v')).toMatchObject({ status: 202 });
+    // Unknown to ComfyUI, but within the submit's time: still pending, not an error.
+    await sleep(30);
+    expect((await nodeOf())?.generations).toEqual([]);
+    comfy.arrive();
+    const id = await promptId();
+    await vi.waitFor(() => expect(comfy.queued()).toEqual([id]));
+    comfy.run(id);
+    comfy.succeed(id);
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toMatchObject([{ status: 'ok' }]));
+
+    // Past that time it is an error; when it arrives after all, it is taken out of the queue.
+    const late = runnerOf({ ltxLookupForMs: 1500 });
+    await late.run(flowId, 'v');
+    const second = await promptId();
+    await vi.waitFor(async () =>
+      expect((await nodeOf())?.generations.at(-1)).toMatchObject({ status: 'error', error: 'LTX-2.5 has no record of this run: it was probably stopped or restarted' }),
+    { timeout: 5000, interval: 10 });
+    comfy.arrive();
+    expect(comfy.queued()).toEqual([second]);
+    await vi.waitFor(() => expect(comfy.queued()).toEqual([]));
   });
 
   it('follows the run again after a restart of our server, and says so when ComfyUI was restarted', async () => {
@@ -157,5 +257,114 @@ describe('runner: a Video node on LTX-2.5', () => {
     const gone = await nodeOf();
     await runner.release(gone ? [gone] : []);
     expect(comfy.queued()).toEqual([]);
+  });
+});
+
+describe('runner: an LTX run and Studio', () => {
+  // A Studio with an image node's needs, the jobs it holds, and its idle memory released on request.
+  let held: { id: string; title: string; status: string }[];
+  let released: number;
+  let submitted: string[];
+  const studioOf = (): StudioClient =>
+    ({
+      capabilities: async () => caps,
+      jobs: async () => held,
+      releaseMemory: async () => ((released += 1), { ok: true }),
+      submit: async (_request: unknown, title: string) => ((submitted = [...submitted, title]), { ok: true, id: 'job-1' }),
+      job: async () => null,
+    }) as unknown as StudioClient;
+  // The real services, with LTX's health slow to answer: only our own runs on it keep Studio waiting.
+  const wired = (over: Partial<Parameters<typeof createRunner>[0]> = {}) => {
+    const studioClient = studioOf();
+    const runner: Runner = runnerOf({
+      studio: studioClient,
+      studioBlocked: () => services.studioBlocked(),
+      clearForRun: (id) => services.clearForRun(id),
+      ...over,
+    });
+    const services = createServices({
+      providers: [engineService(ltxEngine)],
+      reachable: async () => false,
+      studio: studioClient,
+      runs: { runsOn: runner.runsOn, cancelRunsOn: runner.cancelRunsOn, studioActivity: runner.studioActivity },
+      run: async () => ({ code: 0, timedOut: false, output: 'inactive\n' }),
+    });
+    return { runner, services };
+  };
+
+  beforeEach(async () => {
+    held = [];
+    released = 0;
+    submitted = [];
+    await seed([ltxNode(), node('i', 'image', { prompt: 'a fox' })]);
+  });
+
+  it("releases Studio's idle memory before each run, and refuses one while Studio is busy, naming the job", async () => {
+    const { runner } = wired();
+    expect(await runner.run(flowId, 'v')).toMatchObject({ status: 202 });
+    expect(released).toBe(1);
+    const first = await promptId();
+    comfy.run(first);
+    comfy.succeed(first);
+    await vi.waitFor(async () => expect((await nodeOf())?.pendingJob).toBeUndefined());
+
+    held = [{ id: 'j1', title: 'Harbour at dusk · sf-1a2b', status: 'running' }, { id: 'j0', title: 'Old', status: 'done' }];
+    expect(await runner.run(flowId, 'v')).toEqual({ status: 409, body: { error: 'Studio is busy with "Harbour at dusk" (running): run LTX-2.5 once Studio is idle' } });
+    held = [{ id: 'j2', title: 'Odd', status: 'paused' }];
+    expect((await runner.run(flowId, 'v')).status).toBe(409);
+    expect([released, comfy.queued(), runner.runsOn('ltx25')]).toEqual([1, [], 0]);
+    expect((await nodeOf())?.generations).toHaveLength(1);
+  });
+
+  it('a Studio run claimed while an LTX run checks Studio is refused once its marker is written, and the marker cleared', async () => {
+    // The LTX run counts as one on the engine before its own check; the Studio run passed its first check before that.
+    // Its check waits until the Studio run is settled.
+    let ltxRun: Promise<unknown> = Promise.resolve();
+    let open = () => undefined as void;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    let checks = 0;
+    const { runner, services } = wired({
+      clearForRun: async (id) => (await opened, services.clearForRun(id)),
+      studioBlocked: async () => {
+        checks += 1;
+        const blocked = await services.studioBlocked();
+        if (checks === 1) {
+          ltxRun = runner.run(flowId, 'v');
+          await vi.waitFor(() => expect(runner.runsOn('ltx25')).toBe(1));
+        }
+        return blocked;
+      },
+    });
+    expect(await runner.run(flowId, 'i')).toEqual({ status: 409, body: { error: 'LTX-2.5 is loaded, so Studio cannot run now: stop it on a Video node to free the memory' } });
+    expect(checks).toBe(2);
+    open();
+    expect(await ltxRun).toMatchObject({ status: 202 });
+    expect(submitted).toEqual([]);
+    expect((await nodeOf('i'))?.submitting).toBeUndefined();
+    expect(comfy.queued()).toHaveLength(1);
+  });
+
+  it('runs as a step of a "Run from here": the chain itself is no Studio work', async () => {
+    const { runner } = wired();
+    expect(await runner.runFrom(flowId, 'v')).toMatchObject({ status: 202 });
+    await vi.waitFor(() => expect(comfy.queued()).toHaveLength(1));
+    expect(released).toBe(1);
+  });
+
+  it('an LTX run checked after a Studio marker is written is refused, and Studio gets its job', async () => {
+    let ltxRun: Promise<unknown> = Promise.resolve();
+    let checks = 0;
+    const { runner, services } = wired({
+      studioBlocked: async () => {
+        checks += 1;
+        // The second check, once the marker is written, passes: the LTX run starts right after it.
+        const blocked = await services.studioBlocked();
+        if (checks === 2) ltxRun = runner.run(flowId, 'v');
+        return blocked;
+      },
+    });
+    expect(await runner.run(flowId, 'i')).toMatchObject({ status: 202 });
+    expect(await ltxRun).toEqual({ status: 409, body: { error: 'The flow "Test" has a run in Studio: run LTX-2.5 once it has finished, as both do not fit in memory' } });
+    expect([submitted.length, comfy.queued(), released]).toEqual([1, [], 0]);
   });
 });

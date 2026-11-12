@@ -50,13 +50,14 @@ const settle = async () => {
 function fakeCommands() {
   let calls: { argv: readonly string[]; timeoutMs: number; aborted: () => boolean; end: (result: CommandResult) => void }[] = [];
   let shows = 0;
-  const state = { unit: 'active' as string | null };
+  // `units`: a unit's own state, over `unit`.
+  const state = { unit: 'active' as string | null, units: {} as Record<string, string> };
   const run: CommandRunner = async (argv, timeoutMs, signal) => {
     if (argv[1] === 'show') {
       shows += 1;
       if (state.unit === null) throw Object.assign(new Error('spawn /usr/bin/systemctl ENOENT'), { code: 'ENOENT' });
-      expect(argv).toEqual(showArgv);
-      return { code: 0, timedOut: false, output: `${state.unit}\n` };
+      expect(argv.slice(0, 5)).toEqual(showArgv.slice(0, 5));
+      return { code: 0, timedOut: false, output: `${state.units[argv[5] ?? ''] ?? state.unit}\n` };
     }
     return new Promise((resolve) => {
       calls = [...calls, { argv, timeoutMs, aborted: () => signal.aborted, end: resolve }];
@@ -400,12 +401,14 @@ describe('LLM service routes', () => {
 describe('an LLM and a video engine', () => {
   const ltxStart = ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'start', 'spark-flow-ltx.service'];
   const ltx: Service = { id: 'ltx25', label: 'LTX-2.5', start: ltxStart, stop: ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'stop', 'spark-flow-ltx.service'], startTimeoutSec: 120, engine: true };
+  const unitLtx: Service = { ...ltx, unit: 'spark-flow-ltx.service' };
   // Which of the two answers.
   let answering: Set<string>;
   const both = () => createServices<Service>({ ...base(), providers: [qwen, ltx], reachable: async (one) => answering.has(one.id) });
   const base = () => ({
     studio,
-    runs: { runsOn: () => inFlight, cancelRunsOn: (id: string) => (cancelled = [...cancelled, id]), studioActivity: async () => activity },
+    // Our runs are on LTX only.
+    runs: { runsOn: (id: string) => (id === 'ltx25' ? inFlight : 0), cancelRunsOn: (id: string) => (cancelled = [...cancelled, id]), studioActivity: async () => activity },
     run: commands.run,
     clock,
     pollMs: 5000,
@@ -455,7 +458,45 @@ describe('an LLM and a video engine', () => {
       status: 409,
       body: { error: 'A Video node is rendering with LTX-2.5: stopping it cuts it off', runs: 1 },
     });
+    // The LLM has none of them: its stop is not refused.
+    expect((await services.stop('qwen38', false)).status).toBe(202);
     expect((await services.stop('ltx25', true)).status).toBe(202);
     expect(cancelled).toEqual(['ltx25']);
+  });
+
+  it('counts the engine as loaded while its unit is up or our runs are on it, whatever its health answers', async () => {
+    const services = createServices<Service>({ ...base(), providers: [qwen, unitLtx], reachable: async (one) => answering.has(one.id) });
+    const loaded = 'LTX-2.5 is loaded, so Studio cannot run now: stop it on a Video node to free the memory';
+    commands.state.units = { 'spark-flow-ltx.service': 'active' };
+    answering = new Set(['ltx25']);
+    expect(await services.view(unitLtx, true)).toMatchObject({ state: 'running' });
+    // A slow health answer: still running, still loaded.
+    answering = new Set();
+    expect(await services.view(unitLtx, false)).toMatchObject({ state: 'running' });
+    expect(await services.studioBlocked()).toBe(loaded);
+    expect((await services.start('qwen38')).body).toEqual({ error: 'LTX-2.5 is running: stop it before starting Qwen3.8, as both do not fit in memory' });
+    // The unit gone but a run of ours still on it.
+    commands.state.units = { 'spark-flow-ltx.service': 'inactive' };
+    inFlight = 1;
+    expect(await services.view(unitLtx, false)).toMatchObject({ state: 'running' });
+    expect(await services.studioBlocked()).toBe(loaded);
+    inFlight = 0;
+    expect(await services.view(unitLtx, false)).toMatchObject({ state: 'stopped' });
+    expect(await services.studioBlocked()).toBeNull();
+  });
+
+  it("clears Studio for each engine run as for a start, and says why it did not", async () => {
+    const services = both();
+    expect(await services.clearForRun('ltx25')).toBeNull();
+    expect(released).toBe(1);
+    activity = 'The flow "Fox" has a run in Studio';
+    expect(await services.clearForRun('ltx25')).toEqual({ status: 409, error: 'The flow "Fox" has a run in Studio: run LTX-2.5 once it has finished, as both do not fit in memory' });
+    activity = null;
+    jobs = [...jobs, { id: 'live', title: 'Harbour · sf-0a1b', status: 'queued' }];
+    expect(await services.clearForRun('ltx25')).toEqual({ status: 409, error: 'Studio is busy with "Harbour" (queued): run LTX-2.5 once Studio is idle' });
+    jobs = [];
+    const refusing = createServices<Service>({ ...base(), studio: { jobs: async () => [], releaseMemory: async () => ({ ok: false, status: 500, error: 'no' }) }, providers: [ltx], reachable: async () => false });
+    expect(await refusing.clearForRun('ltx25')).toEqual({ status: 502, error: "Studio's idle memory could not be released, so the LTX-2.5 run was not sent" });
+    expect(released).toBe(1);
   });
 });

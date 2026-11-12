@@ -55,17 +55,37 @@ describe('ComfyUI client', () => {
     expect(refusalText({ error: 'Bad request' }, 400)).toBe('Bad request');
   });
 
-  it('cancels a queued run by taking it out, and a running one by interrupting it too', async () => {
+  it("cancels with ComfyUI's own cancel: a queued run is taken out, a running one interrupted, an ended one is not touched", async () => {
     await client.submit(ltxEngine, workflow, id(1));
     await client.submit(ltxEngine, workflow, id(2));
-    await client.cancel(ltxEngine, id(2));
-    expect(comfy.calls.filter((call) => call.path === '/interrupt')).toEqual([]);
+    expect(await client.cancel(ltxEngine, id(2))).toBe(true);
+    expect(comfy.calls.at(-1)).toEqual({ method: 'POST', path: `/api/jobs/${id(2)}/cancel`, body: {} });
     expect(comfy.queued()).toEqual([id(1)]);
     comfy.run(id(1));
-    await client.cancel(ltxEngine, id(1));
-    expect(comfy.calls.find((call) => call.path === '/interrupt')?.body).toEqual({ prompt_id: id(1) });
+    expect(await client.cancel(ltxEngine, id(1))).toBe(true);
     const place = await client.where(ltxEngine, id(1));
     expect(place.state === 'done' && endedRun(place.entry, '10', 'LTX-2.5')).toEqual({ ok: false, cancelled: true, error: 'Cancelled' });
+    // Nothing left to cancel: it says so, and nothing else is sent.
+    expect(await client.cancel(ltxEngine, id(1))).toBe(false);
+    expect(comfy.calls.filter((call) => call.method === 'POST' && (call.path === '/interrupt' || call.path === '/queue'))).toEqual([]);
+    comfy.state.cancelFails = true;
+    await expect(client.cancel(ltxEngine, id(3))).rejects.toThrow(/answered 500 to the cancel/);
+  });
+
+  it('on an older ComfyUI, takes a run out of the queue, then interrupts it by name if it started meanwhile', async () => {
+    comfy.state.atomic = false;
+    await client.submit(ltxEngine, workflow, id(1));
+    await client.submit(ltxEngine, workflow, id(2));
+    expect(await client.cancel(ltxEngine, id(2))).toBe(true);
+    expect(comfy.queued()).toEqual([id(1)]);
+    expect(comfy.calls.filter((call) => call.path === '/interrupt')).toEqual([]);
+    // It leaves the queue for the running slot just as it is taken out.
+    comfy.state.startsOnDelete = id(1);
+    expect(await client.cancel(ltxEngine, id(1))).toBe(true);
+    expect(comfy.calls.filter((call) => call.path === '/interrupt').map((call) => call.body)).toEqual([{ prompt_id: id(1) }]);
+    const place = await client.where(ltxEngine, id(1));
+    expect(place.state === 'done' && endedRun(place.entry, '10', 'LTX-2.5')).toMatchObject({ cancelled: true });
+    expect(await client.cancel(ltxEngine, id(3))).toBe(false);
   });
 
   it("reads how a run ended: its clip, or the failing node's words", async () => {
@@ -103,5 +123,17 @@ describe('ComfyUI client', () => {
     await expect(client.download(ltxEngine, { ...file, filename: 'gone.mp4' }, new AbortController().signal)).rejects.toThrow(/answered 404/);
     // No half-written file is left behind.
     expect(await readdir(mediaDir)).toEqual([asset.slice('@media/'.length)]);
+  });
+
+  it('cuts off a clip over the size cap, or one whose download is aborted, and leaves no file', async () => {
+    const file = { filename: 'spark-flow_00001_.mp4', subfolder: 'video', type: 'output' };
+    comfy.state.endless = true;
+    const capped = comfyClient([ltxEngine], comfy.fetchFn, mediaDir, 64 * 1024);
+    await expect(capped.download(ltxEngine, file, new AbortController().signal)).rejects.toThrow(/clip is larger than/);
+    const stop = new AbortController();
+    const cut = client.download(ltxEngine, file, stop.signal);
+    stop.abort();
+    await expect(cut).rejects.toThrow();
+    expect(await readdir(mediaDir)).toEqual([]);
   });
 });

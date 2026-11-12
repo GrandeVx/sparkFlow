@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream } from 'node:stream/web';
 import { z } from 'zod';
@@ -43,9 +43,11 @@ export type ComfyClient = {
   // Queues `workflow` under our `promptId`; a refusal carries ComfyUI's reasons in words.
   submit(engine: VideoEngine, workflow: ComfyWorkflow, promptId: string): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
   where(engine: VideoEngine, promptId: string): Promise<Place>;
-  // Takes the prompt out of the queue, or interrupts it when it is the one running.
-  cancel(engine: VideoEngine, promptId: string): Promise<void>;
-  // Saves `file` in `mediaDir` under a new name of ours and resolves with its asset path (`@media/…`).
+  // Takes the prompt out of the queue, or interrupts it when it is the one running. True once ComfyUI confirms it
+  // did; false when it had nothing to cancel (the run had ended, or ComfyUI does not know it). Throws when it could not.
+  cancel(engine: VideoEngine, promptId: string): Promise<boolean>;
+  // Saves `file` in `mediaDir` under a new name of ours and resolves with its asset path (`@media/…`); at most
+  // `maxClipBytes`, cut off when `signal` aborts.
   download(engine: VideoEngine, file: ComfyFile, signal: AbortSignal): Promise<string>;
 };
 
@@ -78,14 +80,17 @@ export function endedRun(entry: ComfyEntry, node: string, label: string): Ended 
 
 const reachTimeout = 2_000;
 const readTimeout = 10_000;
+// A submit sends the whole workflow and ComfyUI checks it before it answers.
+export const comfySubmitTimeout = 30_000;
 const downloadTimeout = 10 * 60_000;
+export const maxClipBytes = 2 * 1024 ** 3;
 
 // Server-side calls to an engine's ComfyUI (`baseUrl`, on the Spark's 127.0.0.1). Network errors throw.
-export function comfyClient(engines: readonly VideoEngine[], fetchFn: typeof fetch, mediaDir: string): ComfyClient {
+export function comfyClient(engines: readonly VideoEngine[], fetchFn: typeof fetch, mediaDir: string, maxBytes = maxClipBytes): ComfyClient {
   const call = (engine: VideoEngine, path: string, init: RequestInit = {}, timeout = readTimeout) =>
     fetchFn(`${engine.baseUrl}${path}`, { ...init, redirect: 'manual', signal: init.signal ?? AbortSignal.timeout(timeout) });
-  const post = (engine: VideoEngine, path: string, body: unknown) =>
-    call(engine, path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const post = (engine: VideoEngine, path: string, body: unknown, timeout = readTimeout) =>
+    call(engine, path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, timeout);
   const read = async <T>(engine: VideoEngine, path: string, schema: z.ZodType<T>): Promise<T> => {
     const res = await call(engine, path);
     if (!res.ok) throw new Error(`${engine.label} answered ${res.status} to GET ${path}`);
@@ -103,7 +108,7 @@ export function comfyClient(engines: readonly VideoEngine[], fetchFn: typeof fet
       }
     },
     async submit(engine, workflow, promptId) {
-      const res = await post(engine, '/prompt', { prompt: workflow, prompt_id: promptId, client_id: 'spark-flow' });
+      const res = await post(engine, '/prompt', { prompt: workflow, prompt_id: promptId, client_id: 'spark-flow' }, comfySubmitTimeout);
       const body: unknown = await res.json().catch(() => null);
       if (!res.ok) return { ok: false, status: res.status, error: refusalText(body, res.status) };
       // An older ComfyUI picks its own id: we could not follow that run, so it is taken out again.
@@ -123,26 +128,49 @@ export function comfyClient(engines: readonly VideoEngine[], fetchFn: typeof fet
       return entry.success ? { state: 'done', entry: entry.data } : { state: 'unknown' };
     },
     async cancel(engine, promptId) {
-      const { queue_running: running } = await queue(engine);
-      // Interrupting names the run, so a newer ComfyUI leaves another one alone; it is only sent while ours runs.
-      if (running.some((one) => one.id === promptId)) {
-        const res = await post(engine, '/interrupt', { prompt_id: promptId });
-        if (!res.ok) throw new Error(`${engine.label} answered ${res.status} to the interrupt`);
+      // ComfyUI's own cancel (server.py, `POST /api/jobs/{job_id}/cancel`) dequeues a waiting run, or interrupts it
+      // only while it is still the one running, under the queue's lock: it cannot land on the next run.
+      const atomic = await post(engine, `/api/jobs/${encodeURIComponent(promptId)}/cancel`, {});
+      if (atomic.ok) return z.looseObject({ cancelled: z.boolean() }).parse(await atomic.json()).cancelled;
+      if (atomic.status !== 404 && atomic.status !== 405) throw new Error(`${engine.label} answered ${atomic.status} to the cancel`);
+      // An older ComfyUI: out of the queue first, then a look at whether it started meanwhile, then an interrupt
+      // that names it (a newer ComfyUI leaves another run alone).
+      const before = await queue(engine);
+      const waiting = before.queue_pending.some((one) => one.id === promptId);
+      if (waiting) {
+        const res = await post(engine, '/queue', { delete: [promptId] });
+        if (!res.ok) throw new Error(`${engine.label} answered ${res.status} to taking the run out of its queue`);
       }
-      const res = await post(engine, '/queue', { delete: [promptId] });
-      if (!res.ok) throw new Error(`${engine.label} answered ${res.status} to taking the run out of its queue`);
+      const after = waiting ? await queue(engine) : before;
+      if (after.queue_pending.some((one) => one.id === promptId)) throw new Error(`${engine.label} kept the run in its queue`);
+      if (!after.queue_running.some((one) => one.id === promptId)) return waiting;
+      const res = await post(engine, '/interrupt', { prompt_id: promptId });
+      if (!res.ok) throw new Error(`${engine.label} answered ${res.status} to the interrupt`);
+      return true;
     },
     async download(engine, file, signal) {
       if (!file.filename.toLowerCase().endsWith('.mp4')) throw new Error(`${engine.label} saved ${file.filename}, not an MP4`);
       const query = new URLSearchParams({ filename: file.filename, subfolder: file.subfolder, type: file.type });
       const res = await call(engine, `/view?${query}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(downloadTimeout)]) });
       if (!res.ok || res.body === null) throw new Error(`${engine.label} answered ${res.status} for its clip ${file.filename}`);
+      const tooLarge = () => new Error(`${engine.label}'s clip is larger than ${(maxBytes / 1024 ** 3).toFixed(0)} GB`);
+      if (Number(res.headers.get('content-length')) > maxBytes) {
+        await res.body.cancel().catch(() => undefined);
+        throw tooLarge();
+      }
       await mkdir(mediaDir, { recursive: true });
       // Written under a dot name (never served, see media.ts) and moved in whole.
       const name = `ltx-${randomBytes(6).toString('hex')}.mp4`;
       const part = join(mediaDir, `.${name}.part`);
+      let bytes = 0;
+      const capped = new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          bytes += chunk.length;
+          done(bytes > maxBytes ? tooLarge() : null, chunk);
+        },
+      });
       try {
-        await pipeline(Readable.fromWeb(res.body as ReadableStream<Uint8Array>), createWriteStream(part), { signal });
+        await pipeline(Readable.fromWeb(res.body as ReadableStream<Uint8Array>), capped, createWriteStream(part), { signal });
         await rename(part, join(mediaDir, name));
       } finally {
         await rm(part, { force: true }).catch(() => undefined);

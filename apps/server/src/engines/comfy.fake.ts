@@ -18,7 +18,11 @@ export function fakeComfy() {
   let pending: Run[] = [];
   let history: Record<string, unknown> = {};
   let number = 0;
-  const state = { up: true, ignoreId: false };
+  // `atomic`: it has `POST /api/jobs/{id}/cancel` (an older one answers 404); `cancelFails`: that cancel answers 500;
+  // `holdSubmits`: a submit's answer is lost, and the run reaches the queue only on `arrive()`; `startsOnDelete`: a
+  // pending run starts just before it would be taken out of the queue; `endless`: a clip download never ends.
+  const state = { up: true, ignoreId: false, atomic: true, cancelFails: false, holdSubmits: false, startsOnDelete: null as string | null, endless: false };
+  let held: Run[] = [];
   const calls: { method: string; path: string; body: unknown }[] = [];
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const item = (run: Run) => [run.number, run.id, run.prompt, {}, ['10']];
@@ -26,6 +30,8 @@ export function fakeComfy() {
     running = running.filter((one) => one.id !== run.id);
     history = { ...history, [run.id]: { prompt: item(run), ...entry } };
   };
+  const interrupt = (run: Run) =>
+    end(run, { outputs: {}, status: { status_str: 'error', completed: false, messages: [['execution_start', {}], ['execution_interrupted', { node_id: '8' }]] } });
 
   const fetchFn: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -41,6 +47,10 @@ export function fakeComfy() {
         return json({ error: { type: 'prompt_outputs_failed_validation', message: 'Prompt outputs failed validation', details: '' }, node_errors: { '8': { class_type: 'KSampler', errors: [{ message: 'Value not in list', details: "sampler_name: 'eulr'" }] } } }, 400);
       }
       const id = state.ignoreId ? 'their-own-id' : sent.prompt_id;
+      if (state.holdSubmits) {
+        held = [...held, { number: number++, id, prompt: sent.prompt }];
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      }
       pending = [...pending, { number: number++, id, prompt: sent.prompt }];
       return json({ prompt_id: id, number, node_errors: {} });
     }
@@ -51,19 +61,34 @@ export function fakeComfy() {
     }
     if (route === 'POST /interrupt') {
       const id = (body as { prompt_id?: string } | null)?.prompt_id;
-      for (const run of running.filter((one) => id === undefined || one.id === id)) {
-        end(run, { outputs: {}, status: { status_str: 'error', completed: false, messages: [['execution_start', {}], ['execution_interrupted', { node_id: '8' }]] } });
-      }
+      running.filter((one) => id === undefined || one.id === id).forEach(interrupt);
       return json({});
     }
     if (route === 'POST /queue') {
       const gone = (body as { delete?: string[] }).delete ?? [];
+      const starting = pending.find((one) => one.id === state.startsOnDelete);
+      if (starting !== undefined) {
+        pending = pending.filter((one) => one !== starting);
+        running = [...running, starting];
+      }
       pending = pending.filter((one) => !gone.includes(one.id));
       return json({});
     }
+    const cancelled = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(url.pathname);
+    if (method === 'POST' && cancelled !== null && state.atomic) {
+      if (state.cancelFails) return json({ error: 'boom' }, 500);
+      const id = decodeURIComponent(cancelled[1] ?? '');
+      const run = running.find((one) => one.id === id);
+      if (run !== undefined) interrupt(run);
+      const waiting = pending.some((one) => one.id === id);
+      pending = pending.filter((one) => one.id !== id);
+      return json({ cancelled: run !== undefined || waiting });
+    }
     if (route === 'GET /view') {
       const name = url.searchParams.get('filename') ?? '';
-      return name.startsWith('spark-flow_') ? new Response(`mp4:${name}`, { headers: { 'content-type': 'video/mp4' } }) : new Response('not found', { status: 404 });
+      if (!name.startsWith('spark-flow_')) return new Response('not found', { status: 404 });
+      // `endless`: a clip that never ends, sent without a length.
+      return new Response(state.endless ? new ReadableStream({ pull: (out) => out.enqueue(new Uint8Array(1024)) }) : `mp4:${name}`, { headers: { 'content-type': 'video/mp4' } });
     }
     return new Response('not found', { status: 404 });
   };
@@ -91,6 +116,11 @@ export function fakeComfy() {
       const run = running.find((one) => one.id === id);
       if (run === undefined) throw new Error(`no running run ${id}`);
       end(run, { outputs: {}, status: { status_str: 'error', completed: false, messages: [['execution_error', { node_id: '8', node_type: 'KSampler', exception_message: message }]] } });
+    },
+    // The runs whose submit answer was lost reach the queue.
+    arrive() {
+      pending = [...pending, ...held];
+      held = [];
     },
     // ComfyUI keeps its queue and history in memory: a restart forgets them.
     restart: () => {

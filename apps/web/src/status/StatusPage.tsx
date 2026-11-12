@@ -1,9 +1,11 @@
 import { llmWarnings, type StudioTelemetry } from '@spark-flow/core';
 import { LoaderCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useLlmProviders, useStudioJobs, useTelemetryHistory } from '../api/studio';
+import { useLlmProviders, useStudioJobs, useTelemetryHistory, useVideoEngines } from '../api/studio';
 import { PageTitle } from '../shell/Shell';
 import { Chart } from './Chart';
+import { EngineIndicator } from './EngineIndicator';
+import { enginesUp } from './engineUp';
 import { niceCeil, type Sample } from './chartScale';
 import { useLive } from './live';
 import { MemoryPanel } from './MemoryPanel';
@@ -37,6 +39,7 @@ export function StatusPage() {
   const connected = useLive((state) => state.connected);
   const history = useTelemetryHistory();
   const llm = llmWarnings(useLlmProviders());
+  const up = enginesUp(useVideoEngines());
   const samples = history.data?.samples ?? [];
   // The Spark's clock, not this computer's: they may differ by seconds. The later of the live reading and the
   // history, so the charts keep moving when the event stream drops while the history is still read.
@@ -67,6 +70,11 @@ export function StatusPage() {
         <p key={warning} className="mb-3 rounded-lg bg-warning/10 px-3 py-2 text-[13px] text-warning">
           {warning}
         </p>
+      ))}
+      {up.map((one) => (
+        <div key={one.engine.id} className="mb-3">
+          <EngineIndicator {...one} />
+        </div>
       ))}
       {history.error && <p className="mb-3 text-[13px] text-danger">The history could not be read: {history.error.message}</p>}
       <div className="grid grid-cols-2 gap-4">

@@ -41,12 +41,14 @@ function start() {
   // The runner gives Studio no work while an LLM loads or a video engine is up; the services ask the runner what it
   // has in Studio.
   const studioBlocked = () => services.studioBlocked();
+  // A run on a video engine gets Studio's idle memory released first, as the start did, once Studio is idle.
+  const clearForRun = (engineId: string) => services.clearForRun(engineId);
   const comfy = comfyClient(file.video, fetch, mediaDir);
   const media = commandRunner(10_000, process.env['PATH']);
   const mix = createMixer({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
   const toStudio = ownUploader(studio.upload, mediaDir);
   const frame = createFrameExtractor({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
-  const runner = createRunner({ store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, mix, discard: discarder(mediaDir), toStudio, frame });
+  const runner = createRunner({ store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame });
   // The library's pictures: their own flows (one per entry, under <DATA_DIR>/library) and runner, sharing the store
   // and so its locks.
   const pictures = createFlowStore(path.join(config.dataDir, 'library'));
@@ -59,7 +61,7 @@ function start() {
   const runs = {
     runsOn: runner.runsOn,
     cancelRunsOn: runner.cancelRunsOn,
-    studioActivity: async () => (await runner.studioActivity()) ?? (await pictureRunner.studioActivity()),
+    studioActivity: async (chains?: boolean) => (await runner.studioActivity(chains)) ?? (await pictureRunner.studioActivity(chains)),
   };
   // The LLMs and the video engines are started and stopped together: only one of them fits beside Studio.
   const services = createServices({

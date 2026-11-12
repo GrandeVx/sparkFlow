@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { idSchema } from './ids';
-import { commandSchema, llmServiceSchema, rootUrlSchema } from './llm';
+import { commandSchema, llmServiceSchema, rootUrlSchema, unitSchema } from './llm';
 
 // A video engine beside Studio that the server starts and stops, from the server's config file: LTX-2.5 in its own
 // ComfyUI (ltx.ts). `health`: a path that answers once it has started. It needs the Spark's memory that Studio and
@@ -14,6 +14,9 @@ export const videoEngineSchema = z.object({
   stop: commandSchema,
   // How long a start may take until the engine answers.
   startTimeoutSec: z.number().int().min(10).max(4 * 3600).optional(),
+  // The systemd unit `start` runs. While it is active or activating, the engine counts as loaded whatever its health
+  // answers: ComfyUI loads its models on the first run, not at start, and a slow answer does not free them.
+  unit: unitSchema.optional(),
 });
 export type VideoEngine = z.infer<typeof videoEngineSchema>;
 

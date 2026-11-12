@@ -1,7 +1,9 @@
 import { llmWarnings, type StudioTelemetry } from '@spark-flow/core';
 import { Cpu, LoaderCircle, TriangleAlert } from 'lucide-react';
-import { useLlmProviders } from '../api/studio';
+import { useLlmProviders, useVideoEngines } from '../api/studio';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover';
+import { EngineIndicator } from './EngineIndicator';
+import { enginesUp } from './engineUp';
 import { useLive } from './live';
 
 const gb = (mb: number) => `${(mb / 1024).toFixed(0)} GB`;
@@ -41,6 +43,7 @@ export function glance(telemetry: StudioTelemetry) {
 // and Studio's own warnings in a popover. Amber only when Studio warns, or an LLM we start holds the memory.
 export function StatusChip() {
   const llm = llmWarnings(useLlmProviders());
+  const up = enginesUp(useVideoEngines());
   const telemetry = useLive((state) => state.telemetry);
   const connected = useLive((state) => state.connected);
   if (telemetry === null) {
@@ -70,6 +73,12 @@ export function StatusChip() {
               {busy}
             </span>
           )}
+          {up.map(({ engine, text, busy }) => (
+            <span key={engine.id} className="flex items-center gap-1.5 rounded-md bg-hover px-1.5 py-0.5 text-xs font-medium text-fg">
+              {busy && <LoaderCircle className="size-3 animate-spin" strokeWidth={2} />}
+              {text}
+            </span>
+          ))}
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-72 flex-col gap-1.5 p-3.5 text-[13px]">
@@ -81,6 +90,9 @@ export function StatusChip() {
         {known(disk?.free_gb) && <Row label="Free disk" value={`${Math.round(disk.free_gb)} GB`} />}
         <Row label="Jobs" value={busy ?? 'Idle'} />
         {telemetry.jobs?.current?.title && <span className="truncate text-xs text-fg-subtle">Now: {telemetry.jobs.current.title}</span>}
+        {up.map((one) => (
+          <EngineIndicator key={one.engine.id} {...one} />
+        ))}
         {all.map((warning) => (
           <p key={warning} className="mt-1 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning">
             {warning}

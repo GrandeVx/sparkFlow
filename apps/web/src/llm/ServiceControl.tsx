@@ -54,7 +54,7 @@ export function useServiceControl(provider: Pick<LlmProviderView, 'id' | 'label'
     start: {
       title: `Start ${label}?`,
       detail: engine
-        ? `Studio first unloads the models it has cached and is not using. Loading ${label} takes about a minute, and while it is loaded, Studio cannot generate and the LLM cannot start.`
+        ? `Studio first unloads the models it has cached and is not using. ${label} starts in seconds and loads its models on its first run, in about a minute; until it is stopped, Studio cannot generate from here and the LLM cannot start. While ${label} is loaded, do not start renders from Studio's own page: both together can run out of memory.`
         : `Studio first unloads the models it has cached and is not using, so the next image or video run loads them again. Loading ${label} takes several minutes, and while it is loaded, images and video may not fit in memory.`,
       action: 'Start',
     },

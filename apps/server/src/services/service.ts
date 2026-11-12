@@ -22,14 +22,18 @@ export type Services<P extends Service> = {
   stop(id: string, force: boolean): Promise<ServiceResult>;
   // Why Studio must not be given work now: a service is loading into memory, or an engine is loaded. Null when none.
   studioBlocked(): Promise<string | null>;
+  // The start's check again, before each run on the engine `id`: Studio has no job in progress and our runners have
+  // no work in Studio; then Studio's idle memory is released. Null once released, else why the run must not be sent.
+  clearForRun(id: string): Promise<{ status: ContentfulStatusCode; error: string } | null>;
 };
 
 type Options<P extends Service> = {
   providers: readonly P[];
   reachable(provider: P): Promise<boolean>;
   studio: Pick<StudioClient, 'jobs' | 'releaseMemory'>;
-  // Our runs on a service (LLM answers, engine clips), and cancelling them; what of ours is in Studio.
-  runs: { runsOn(id: string): number; cancelRunsOn(id: string): void; studioActivity(): Promise<string | null> };
+  // Our runs on a service (LLM answers, engine clips), and cancelling them; what of ours is in Studio (with `chains`
+  // false, a running "Run from here" counts only once it has a run in Studio).
+  runs: { runsOn(id: string): number; cancelRunsOn(id: string): void; studioActivity(chains?: boolean): Promise<string | null> };
   run: CommandRunner;
   clock?: { now(): number; sleep(ms: number): Promise<void> };
   pollMs?: number;
@@ -107,9 +111,9 @@ export function createServices<P extends Service>({ providers, reachable, studio
     }
   }
 
-  // Why Studio must not lose its memory now, or null. A Studio we cannot ask, or a job whose status is not one we
-  // know has ended, counts as busy.
-  async function studioBusy(label: string): Promise<string | null> {
+  // Why Studio must not lose its memory now, or null; `then` says what to do once it is idle. A Studio we cannot ask,
+  // or a job whose status is not one we know has ended, counts as busy.
+  async function studioBusy(then: string): Promise<string | null> {
     const jobs = await studio.jobs().catch((error: unknown) => {
       console.error('[service] reading Studio jobs failed:', error);
       return null;
@@ -121,15 +125,32 @@ export function createServices<P extends Service>({ providers, reachable, studio
       .slice(0, 3)
       .map((job) => `"${job.title.replace(/ · sf-[0-9a-f]+$/, '') || job.id}" (${job.status || 'status unknown'})`)
       .join(', ');
-    return `Studio is busy with ${named}${busy.length > 3 ? ` and ${busy.length - 3} more` : ''}: start ${label} once Studio is idle`;
+    return `Studio is busy with ${named}${busy.length > 3 ? ` and ${busy.length - 3} more` : ''}: ${then} once Studio is idle`;
   }
+
+  // Studio's idle memory given back; false when Studio could not be asked or refused.
+  async function release(): Promise<boolean> {
+    const released = await studio.releaseMemory().catch((error: unknown) => {
+      console.error('[service] releasing Studio memory failed:', error);
+      return null;
+    });
+    if (released !== null && !released.ok) console.error(`[service] Studio refused the release: ${released.error}`);
+    return released?.ok === true;
+  }
+
+  // An engine holds the Spark's memory while it answers, while our runs are on it, and while its unit is up: ComfyUI
+  // loads the models on the first run, and a slow health answer does not mean they are gone.
+  const engineLoaded = (provider: P, state: LlmService['state'], unit: string | null) =>
+    provider.engine === true && (state === 'running' || state === 'stopping' || runs.runsOn(provider.id) > 0 || unit === 'active' || unit === 'activating');
 
   // Another service that holds the Spark's memory or is about to: loading, loaded, stopping, or answering.
   async function otherUp(id: string): Promise<string | null> {
     for (const other of controlledList.filter((one) => one.id !== id)) {
       const { state } = stateOf(other.id);
       if (checking.has(other.id) || state === 'starting' || (await unitState(other)) === 'activating') return `${other.label} is loading`;
-      if (state === 'running' || state === 'stopping' || (await reachable(other))) return `${other.label} is ${state === 'stopping' ? 'stopping' : 'running'}`;
+      if (state === 'running' || state === 'stopping' || engineLoaded(other, state, await unitState(other)) || (await reachable(other))) {
+        return `${other.label} is ${state === 'stopping' ? 'stopping' : 'running'}`;
+      }
     }
     return null;
   }
@@ -203,7 +224,8 @@ export function createServices<P extends Service>({ providers, reachable, studio
       // Started, stopped or ended outside our UI, or came up after its start failed: the last error stays until the
       // next start or stop.
       // One that answers runs, though systemd may finish starting its unit a moment later.
-      if (answers) {
+      // An engine whose unit is up, or that our runs are on, stays loaded through a slow health answer.
+      if (answers || (unit !== 'activating' && engineLoaded(one, 'stopped', unit))) {
         if (state !== 'running') set(one.id, 'running', error);
       } else if (unit === 'activating') {
         if (state !== 'starting') set(one.id, 'starting');
@@ -237,16 +259,9 @@ export function createServices<P extends Service>({ providers, reachable, studio
           if (other !== null) return refuse(409, `${other}: stop it before starting ${provider.label}, as both do not fit in memory`);
           const ours = await runs.studioActivity();
           if (ours !== null) return refuse(409, `${ours}: start ${provider.label} once it has finished`);
-          const busy = await studioBusy(provider.label);
+          const busy = await studioBusy(`start ${provider.label}`);
           if (busy !== null) return refuse(409, busy);
-          const released = await studio.releaseMemory().catch((error: unknown) => {
-            console.error('[service] releasing Studio memory failed:', error);
-            return null;
-          });
-          if (released === null || !released.ok) {
-            if (released !== null) console.error(`[service] Studio refused the release: ${released.error}`);
-            return refuse(502, `Studio's idle memory could not be released, so ${provider.label} was not started`);
-          }
+          if (!(await release())) return refuse(502, `Studio's idle memory could not be released, so ${provider.label} was not started`);
           const current = begin(id);
           set(id, 'starting');
           follow(provider, current);
@@ -284,10 +299,21 @@ export function createServices<P extends Service>({ providers, reachable, studio
         if (checking.has(provider.id) || state === 'starting' || (await unitState(provider)) === 'activating') {
           return `${provider.label} is loading into memory, so Studio cannot run now: wait until it has loaded, then stop it to free the memory`;
         }
-        if (provider.engine && (state === 'running' || state === 'stopping' || (await reachable(provider)))) {
+        if (provider.engine && (engineLoaded(provider, state, await unitState(provider)) || (await reachable(provider)))) {
           return `${provider.label} is loaded, so Studio cannot run now: stop it on a Video node to free the memory`;
         }
       }
+      return null;
+    },
+
+    async clearForRun(id) {
+      const label = controlled(id)?.label ?? id;
+      // A chain this run is a step of is no Studio work; its Studio steps wait for the engine to be stopped.
+      const ours = await runs.studioActivity(false);
+      if (ours !== null) return { status: 409, error: `${ours}: run ${label} once it has finished, as both do not fit in memory` };
+      const busy = await studioBusy(`run ${label}`);
+      if (busy !== null) return { status: 409, error: busy };
+      if (!(await release())) return { status: 502, error: `Studio's idle memory could not be released, so the ${label} run was not sent` };
       return null;
     },
   };

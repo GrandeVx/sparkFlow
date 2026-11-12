@@ -9,12 +9,15 @@ type Params = Readonly<Record<string, string | number | boolean>>;
 // became 704 on the Spark) and a clip is 8k + 1 frames at 24 fps. The community weights advise up to 1280 × 720 and
 // 121 frames, 8 steps (4 to 16) and CFG 1 (1 to 4).
 export const ltxFps = 24;
-const ltxSizes: Record<string, readonly (readonly [number, number])[]> = {
-  '16:9': [[768, 448], [1024, 576], [1280, 704]],
-  '9:16': [[448, 768], [576, 1024], [704, 1280]],
-  '1:1': [[512, 512], [768, 768], [960, 960]],
-};
 const ltxSeconds = [2, 4, 5, 8, 10] as const;
+// Each shape's sizes, with the longest clip offered at each. Clips over 5 s are not measured yet at the largest sizes
+// (about 0.9 MP, the nearest to 1 MP offered): memory grows with size times length, and running out can take the
+// Spark down. Those stop at 5 s (121 frames) until longer ones are measured; 8 s and 10 s stay for smaller sizes.
+const ltxSizes: Record<string, readonly (readonly [width: number, height: number, longest: (typeof ltxSeconds)[number]])[]> = {
+  '16:9': [[768, 448, 10], [1024, 576, 10], [1280, 704, 5]],
+  '9:16': [[448, 768, 10], [576, 1024, 10], [704, 1280, 5]],
+  '1:1': [[512, 512, 10], [768, 768, 10], [960, 960, 5]],
+};
 // 2 s is 49 frames, 5 s 121, 10 s 241.
 export const ltxFrames = (seconds: number) => seconds * ltxFps + 1;
 export const ltxDefaults = { steps: 8, cfg: 1 } as const;
@@ -26,12 +29,15 @@ const spec = (options: Choice[], value?: Choice['value']): ParamSpec => ({ optio
 export function ltxOptions(engine: { id: string; label: string }, chosen: Params): NodeOptions {
   const aspect = spec(Object.keys(ltxSizes).map((value) => ({ value, label: value })), '16:9');
   const sizes = ltxSizes[String(paramValue(chosen, 'aspect', aspect))] ?? [];
+  const size = spec(sizes.map(([width, height]) => ({ value: `${width}x${height}`, label: `${width} × ${height}` })));
+  const longest = sizes.find(([width, height]) => `${width}x${height}` === paramValue(chosen, 'size', size))?.[2] ?? 5;
+  const seconds = ltxSeconds.filter((one) => one <= longest);
   return {
     params: {
       quality: { options: [{ value: engine.id, label: engine.label }], default: engine.id },
       aspect,
-      size: spec(sizes.map(([width, height]) => ({ value: `${width}x${height}`, label: `${width} × ${height}` }))),
-      frames: spec(ltxSeconds.map((seconds) => ({ value: ltxFrames(seconds), label: `${seconds}s`, note: `${ltxFrames(seconds)} frames` })), ltxFrames(5)),
+      size,
+      frames: spec(seconds.map((one) => ({ value: ltxFrames(one), label: `${one}s`, note: `${ltxFrames(one)} frames` })), ltxFrames(5)),
     },
     ranges: {
       steps: { min: 4, max: 16, default: ltxDefaults.steps, integer: true },

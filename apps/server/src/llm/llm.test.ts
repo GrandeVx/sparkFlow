@@ -162,6 +162,7 @@ describe('LLM client', () => {
           start: ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'start', 'spark-flow-ltx.service'],
           stop: ['/usr/bin/sudo', '-n', '/usr/bin/systemctl', 'stop', 'spark-flow-ltx.service'],
           startTimeoutSec: 120,
+          unit: 'spark-flow-ltx.service',
         },
       ],
     });
