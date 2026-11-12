@@ -122,7 +122,7 @@ export function upscaleMethods(caps: Capabilities): { id: string; label: string;
 }
 const scales: Choice[] = [
   { value: 2, label: '2x' },
-  { value: 4, label: '4x', note: 'Up to 3840 × 2160 in all' },
+  { value: 4, label: '4x', note: 'Up to 5120 × 2880 in all' },
 ];
 const colourFixes: Choice[] = [
   { value: 'wavelet', label: 'Wavelet', note: 'Colour fix: keeps the colours of the source' },

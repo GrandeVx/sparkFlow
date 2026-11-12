@@ -10,13 +10,12 @@ type Params = Readonly<Record<string, string | number | boolean>>;
 // 121 frames, 8 steps (4 to 16) and CFG 1 (1 to 4).
 export const ltxFps = 24;
 const ltxSeconds = [2, 4, 5, 8, 10] as const;
-// Each shape's sizes, with the longest clip offered at each. Clips over 5 s are not measured yet at the largest sizes
-// (about 0.9 MP, the nearest to 1 MP offered): memory grows with size times length, and running out can take the
-// Spark down. Those stop at 5 s (121 frames) until longer ones are measured; 8 s and 10 s stay for smaller sizes.
+// Each shape's sizes, with the longest clip offered at each. Measured on the Spark on 2026-11-12: 10 s (241 frames) at
+// 1280 x 704 took 236 s and lowered free memory from 65 to 59 GiB with LTX loaded, so every size offers up to 10 s.
 const ltxSizes: Record<string, readonly (readonly [width: number, height: number, longest: (typeof ltxSeconds)[number]])[]> = {
-  '16:9': [[768, 448, 10], [1024, 576, 10], [1280, 704, 5]],
-  '9:16': [[448, 768, 10], [576, 1024, 10], [704, 1280, 5]],
-  '1:1': [[512, 512, 10], [768, 768, 10], [960, 960, 5]],
+  '16:9': [[768, 448, 10], [1024, 576, 10], [1280, 704, 10]],
+  '9:16': [[448, 768, 10], [576, 1024, 10], [704, 1280, 10]],
+  '1:1': [[512, 512, 10], [768, 768, 10], [960, 960, 10]],
 };
 // 2 s is 49 frames, 5 s 121, 10 s 241.
 export const ltxFrames = (seconds: number) => seconds * ltxFps + 1;
