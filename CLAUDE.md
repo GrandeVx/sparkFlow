@@ -26,5 +26,5 @@ Node-canvas UI for a DGX Spark, on top of an unmodified Imagination Studio. Read
 
 ## The Spark
 
-- Studio API: `STUDIO_URL`, default `http://gx10-spark:7870` (Tailscale, no key).
+- Studio listens only on the Spark's 127.0.0.1:7870 (since 2026-11-12). From the Mac use the SSH tunnel kept open in tmux session `spark-studio-tunnel`: `http://127.0.0.1:17870` (the dev server runs with `STUDIO_URL=http://127.0.0.1:17870`). Its ts.net URL needs Studio's access key.
 - The machine is shared with the user's own renders. Never submit generation jobs or start services there unless the task says so. Read-only `GET`s are fine.
