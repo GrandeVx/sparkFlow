@@ -9,7 +9,8 @@ type SweepOptions = {
   mediaDir: string;
   // `<dataDir>/thumbs`: thumbs of pictures, which name nothing (thumbs.ts prunes them).
   thumbsDir?: string;
-  // On start, nothing is being made: half-made files (a mix's work folder, an engine's `.part`) go too.
+  // On start, nothing is being made: half-made files (a mix's work folder, an engine's input being read or its `.part`)
+  // go too.
   atStart?: boolean;
   // A file younger than this is left alone: a mix or a clip just made is recorded a moment after it is moved in.
   graceMs?: number;
@@ -41,7 +42,7 @@ export async function sweepMedia({ dataDir, mediaDir, thumbsDir, atStart = false
   const unused = await Promise.all(
     entries.map(async (entry) => {
       const file = join(media, entry.name);
-      if (entry.name.startsWith('.')) return atStart && (entry.name.startsWith('.mix-') || entry.name.endsWith('.part')) ? file : null;
+      if (entry.name.startsWith('.')) return atStart && (entry.name.startsWith('.mix-') || entry.name.startsWith('.input-') || entry.name.endsWith('.part')) ? file : null;
       if (!entry.isFile() || !ownMediaNameSchema.safeParse(entry.name).success || named.has(entry.name)) return null;
       const made = await stat(file).then((info) => info.mtimeMs, () => Date.now());
       return Date.now() - made >= graceMs ? file : null;

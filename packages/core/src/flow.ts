@@ -21,6 +21,9 @@ export const generationSchema = z.object({
   inputsHash: z.string().optional(),
   // An LLM answer that stopped at the provider's length limit (finish_reason "length").
   truncated: z.literal(true).optional(),
+  // What went otherwise than asked in a run that still made its result, in words (an engine's clip that keeps its own
+  // audio because the original could not be put back).
+  note: z.string().optional(),
 });
 export type Generation = z.infer<typeof generationSchema>;
 

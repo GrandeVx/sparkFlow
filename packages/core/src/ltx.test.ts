@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildLtxRequest } from './adapters/ltx';
 import { caps, edge, flow, node } from './fixtures';
-import { ltxOptions, ltxParamsSchema, ltxProblems, ltxWorkflow } from './ltx';
+import { ltxAudioFrames, ltxOptions, ltxSoundArgs, ltxParamsSchema, ltxProblems, ltxWorkflow } from './ltx';
 import { inputsHash } from './stale';
 
 const ltx = { id: 'ltx25', label: 'LTX-2.5' };
@@ -35,12 +35,38 @@ describe('LTX-2.5 options', () => {
     ]);
   });
 
-  it('says in plain words which inputs and looks it cannot use yet', () => {
-    expect(ltxProblems('LTX-2.5', ['prompt'], 0)).toEqual([]);
-    expect(ltxProblems('LTX-2.5', ['prompt', 'first'], 0)).toEqual(['LTX-2.5 cannot use the first frame yet: disconnect it or choose a Studio engine']);
-    expect(ltxProblems('LTX-2.5', ['refs', 'last', 'first', 'refAudios'], 2)).toEqual([
-      'LTX-2.5 cannot use the first frame, last frame, reference images and reference audio yet: disconnect them or choose a Studio engine',
+  it('says in plain words which inputs and looks it cannot use yet, and takes one audio', () => {
+    expect(ltxProblems('LTX-2.5', ['prompt', 'first', 'last', 'refAudios'], 0)).toEqual([]);
+    expect(ltxProblems('LTX-2.5', ['prompt', 'refs'], 0)).toEqual(['LTX-2.5 cannot use the reference images yet: disconnect it or choose a Studio engine']);
+    expect(ltxProblems('LTX-2.5', ['refs', 'last', 'refVideos', 'refAudios', 'refAudios'], 2)).toEqual([
+      'LTX-2.5 cannot use the reference images and reference videos yet: disconnect them or choose a Studio engine',
+      'LTX-2.5 takes one audio: disconnect the others',
       'LTX-2.5 cannot use looks yet: remove them or choose a Studio engine',
+    ]);
+  });
+
+  it('takes the length from a connected audio: the fewest 8k + 1 frames as long as it, at most the longest clip offered', () => {
+    expect(ltxOptions(ltx, {}, true).params['frames']).toEqual({ options: [{ value: 'audio', label: 'From the audio' }], default: 'audio' });
+    // 2.09 s is 50.2 frames: 49 would cut it, 57 does not. 2 s is 49 exactly, 0.1 s the shortest clip, 9; 20 s fits.
+    expect([2.09, 2, 0.1, 5, 20].map((seconds) => ltxAudioFrames(seconds, 481, 'LTX-2.5'))).toEqual([57, 49, 9, 121, 481]);
+    for (const seconds of [0.4, 1.23, 3.33, 7.77, 12.5, 19.9]) {
+      const frames = Number(ltxAudioFrames(seconds, 481, 'LTX-2.5'));
+      expect([frames % 8, frames >= seconds * 24, frames - 8 < seconds * 24 || frames === 9], String(seconds)).toEqual([1, true, true]);
+    }
+    expect(ltxAudioFrames(20.01, 481, 'LTX-2.5')).toBe(481);
+    expect(ltxAudioFrames(20.1, 481, 'LTX-2.5')).toEqual(new Error('The audio is 20.1 s long; LTX-2.5 makes clips of up to 20 s: trim it or connect a shorter one'));
+  });
+
+  it('puts the original audio back under the clip: the picture copied, the audio padded or cut to its length', () => {
+    expect(ltxSoundArgs({ video: '/m/clip.mp4', audio: '/m/take.wav', output: '/m/out.mp4' }, 2.0416667)).toEqual([
+      'ffmpeg', '-hide_banner', '-nostdin', '-v', 'error', '-y',
+      '-protocol_whitelist', 'file', '-i', '/m/clip.mp4',
+      '-protocol_whitelist', 'file', '-i', '/m/take.wav',
+      '-map', '0:v:0', '-map', '1:a:0',
+      '-af', 'aformat=sample_rates=48000:channel_layouts=stereo,apad,atrim=end=2.042',
+      '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', '-ar', '48000',
+      '-t', '2.042', '-movflags', '+faststart',
+      '/m/out.mp4',
     ]);
   });
 });
@@ -58,13 +84,29 @@ describe('LTX-2.5 request', () => {
     expect(built.ok && ltxParamsSchema.safeParse(built.request.params).success).toBe(true);
   });
 
-  it('refuses an empty prompt, out-of-range numbers, frames, references and looks', () => {
+  it('records the first and last frames and the audio, and the length of the audio', () => {
+    const inputs = {
+      first: [{ type: 'image' as const, path: 'uploads/a.png' }],
+      last: [{ type: 'image' as const, path: '@media/frame-b1.png' }],
+      refAudios: [{ type: 'audio' as const, path: 'voice/take.wav' }],
+    };
+    const built = buildLtxRequest(video({ frames: 49 }), inputs, ltx, ['first', 'last', 'refAudios'], 3.3);
+    expect(built.ok && built.request.params).toEqual({ ...params, frames: 81, first: 'uploads/a.png', last: '@media/frame-b1.png', audio: 'voice/take.wav' });
+    expect(built.ok && ltxParamsSchema.safeParse(built.request.params).success).toBe(true);
+    expect(buildLtxRequest(video(), { first: inputs.first }, ltx, ['first'])).toMatchObject({ ok: true, request: { params: { frames: 121, first: 'uploads/a.png' } } });
+    expect(buildLtxRequest(video(), inputs, ltx, ['refAudios'], 25)).toEqual({ ok: false, errors: ['The audio is 25 s long; LTX-2.5 makes clips of up to 20 s: trim it or connect a shorter one'] });
+    expect(buildLtxRequest(video(), inputs, ltx, ['refAudios'], new Error('Studio could not read the sound'))).toEqual({ ok: false, errors: ['Studio could not read the sound'] });
+    const two = { refAudios: [...inputs.refAudios, { type: 'audio' as const, path: 'voice/other.wav' }] };
+    expect(buildLtxRequest(video(), two, ltx, ['refAudios'], 3)).toEqual({ ok: false, errors: ['LTX-2.5 takes one audio: disconnect the others'] });
+  });
+
+  it('refuses an empty prompt, out-of-range numbers, references and looks', () => {
     const look = { id: 'r', strength: 1 };
     expect(buildLtxRequest(video({ steps: 30, cfg: 9 }, { prompt: '', looks: [look] }), {}, ltx, ['first', 'refs'])).toEqual({
       ok: false,
       errors: [
         'Write a prompt or connect a Text node',
-        'LTX-2.5 cannot use the first frame and reference images yet: disconnect them or choose a Studio engine',
+        'LTX-2.5 cannot use the reference images yet: disconnect it or choose a Studio engine',
         'LTX-2.5 cannot use looks yet: remove them or choose a Studio engine',
         'steps is a whole number from 4 to 16',
         'cfg is a number from 1 to 4',
@@ -112,6 +154,66 @@ describe('LTX-2.5 workflow', () => {
     expect(links.every(([id]) => id in graph)).toBe(true);
   });
 
+  it("holds a first frame and an audio with the pack's LTXV25VidToVideo, at twice the size for its half-size latent", () => {
+    const names = { 'uploads/a.png': 'spark-flow-1.png', 'voice/take.wav': 'spark-flow-2.wav', '@media/frame-b1.png': 'spark-flow-3.png' };
+    const graph = ltxWorkflow({ ...params, width: 1024, height: 576, frames: 49, first: 'uploads/a.png', audio: 'voice/take.wav' }, 'video/spark-flow', names);
+    expect(Object.fromEntries(Object.entries(graph).map(([id, one]) => [id, one.class_type]))).toEqual({
+      '1': 'LTXV25ModelsLoader',
+      '11': 'LoadImage',
+      '13': 'LoadAudio',
+      '14': 'LTXV25VidToVideo',
+      '8': 'KSampler',
+      '9': 'LTXV25AVDecode',
+      '10': 'SaveVideo',
+    });
+    expect([graph['11']?.inputs, graph['13']?.inputs]).toEqual([{ image: 'spark-flow-1.png' }, { audio: 'spark-flow-2.wav' }]);
+    expect(graph['14']?.inputs).toEqual({
+      model: ['1', 0],
+      clip: ['1', 1],
+      vae: ['1', 2],
+      audio_vae: ['1', 3],
+      mode: 'i2v',
+      prompt: 'A fox in the snow.',
+      negative_prompt: '',
+      width: 2048,
+      height: 1152,
+      length: 49,
+      frame_rate: 24,
+      batch_size: 1,
+      images: ['11', 0],
+      image_strength: 1,
+      img_compression: 18,
+      reference_audio: ['13', 0],
+      length_from_audio: false,
+    });
+    expect(graph['8']?.inputs).toMatchObject({ model: ['14', 0], positive: ['14', 1], negative: ['14', 2], latent_image: ['14', 3], seed: 7, steps: 8, cfg: 1 });
+    expect(graph['9']?.inputs).toMatchObject({ latent: ['8', 0] });
+
+    // An audio alone is text to video made to it.
+    const voiced = ltxWorkflow({ ...params, audio: 'voice/take.wav' }, 'p', names);
+    expect([Object.keys(voiced), voiced['14']?.inputs['mode'], 'images' in (voiced['14']?.inputs ?? {})]).toEqual([['1', '8', '9', '10', '13', '14'], 't2v', false]);
+
+    // A last frame: a keyframe at the end of the video half, cut off before the decode.
+    const framed = ltxWorkflow({ ...params, first: 'uploads/a.png', last: '@media/frame-b1.png' }, 'p', names);
+    expect(Object.fromEntries(Object.entries(framed).map(([id, one]) => [id, one.class_type]))).toMatchObject({
+      '12': 'LoadImage',
+      '15': 'LTXVSeparateAVLatent',
+      '16': 'LTXVAddGuide',
+      '17': 'LTXVConcatAVLatent',
+      '18': 'LTXV25CropVideoGuide',
+    });
+    expect(framed['12']?.inputs).toEqual({ image: 'spark-flow-3.png' });
+    expect(framed['16']?.inputs).toEqual({ positive: ['14', 1], negative: ['14', 2], vae: ['1', 2], latent: ['15', 0], image: ['12', 0], frame_idx: -1, strength: 1 });
+    expect(framed['8']?.inputs).toMatchObject({ positive: ['16', 0], negative: ['16', 1], latent_image: ['17', 0] });
+    expect(framed['9']?.inputs).toMatchObject({ latent: ['18', 2] });
+    for (const one of [graph, voiced, framed]) {
+      const links = Object.values(one).flatMap((node) => Object.values(node.inputs).filter((value) => Array.isArray(value)));
+      expect(links.every(([id]) => id in one)).toBe(true);
+    }
+    // An input that was not sent is a mistake of ours, not a run with a missing frame.
+    expect(() => ltxWorkflow({ ...params, first: 'uploads/a.png' }, 'p')).toThrow('uploads/a.png was not sent to LTX-2.5');
+  });
+
   it('takes only sizes of multiples of 32 and lengths of 8k + 1 frames', () => {
     expect(ltxParamsSchema.safeParse({ ...params, height: 720 }).success).toBe(false);
     expect(ltxParamsSchema.safeParse({ ...params, frames: 120 }).success).toBe(false);
@@ -129,5 +231,17 @@ describe('LTX-2.5 stale marker', () => {
     const leftover = flow([video({ megapixels: 9 })]);
     expect(inputsHash(leftover, 'v', caps)).toBe(inputsHash(leftover, 'v'));
     expect(inputsHash(flow([node('t', 'text', { prompt: 'x' }), video()], [edge('t', 'v', 'prompt')]), 'v', caps)).not.toBe(base);
+    // A first frame, and another take of it; an audio.
+    const picture = (path: string) => node('p', 'upload', { asset: { type: 'image', path } });
+    const first = inputsHash(flow([picture('uploads/a.png'), video()], [edge('p', 'v', 'first')]), 'v', caps);
+    expect(first).not.toBe(base);
+    expect(inputsHash(flow([picture('uploads/b.png'), video()], [edge('p', 'v', 'first')]), 'v', caps)).not.toBe(first);
+    expect(inputsHash(flow([picture('uploads/a.png'), video()], [edge('p', 'v', 'last')]), 'v', caps)).not.toBe(first);
+    const sound = node('s', 'upload', { asset: { type: 'audio', path: 'voice/take.wav' } });
+    const voiced = (extra = {}) => inputsHash(flow([sound, video(extra)], [edge('s', 'v', 'refAudios')]), 'v', caps);
+    expect(voiced()).not.toBe(base);
+    // The length is the audio's: the hidden one (or "From the audio" picked) changes nothing; the others still count.
+    expect([voiced({ frames: 49 }), voiced({ frames: 'audio' })]).toEqual([voiced(), voiced()]);
+    expect(voiced({ size: '1024x576' })).not.toBe(voiced());
   });
 });

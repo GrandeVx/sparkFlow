@@ -8,6 +8,7 @@ import {
   givesOnly,
   inputsHash,
   limiter,
+  ltxParamsSchema,
   resolveInputs,
   runInputs,
   type Built,
@@ -31,8 +32,8 @@ import type { LlmClient } from '../llm/client';
 import { submitTimeout, type StudioClient } from '../studio-client';
 import { activeChain, createChains } from './chain';
 import { frameRuns, type FrameExtractor } from './frame';
-import { ltxJobId, ltxRuns } from './ltx';
-import type { Mixer } from './mix';
+import { ltxJobId, ltxRuns, type InputReader } from './ltx';
+import type { Mixer, SoundRestorer } from './mix';
 import { ownPaths, withStudioPaths } from './own';
 import { ageMs, finished, generation, inFlight, knownStatuses, nodeIn, now, withNode } from './results';
 
@@ -86,6 +87,12 @@ type RunnerOptions = {
   ltxLookupForMs?: number;
   // An engine silent this long has its run given up (ltx.ts).
   ltxSilentForMs?: number;
+  // Reads the pictures and sounds a run on an engine is given, to send them there (own.ts inputReader). Absent: a
+  // run with any is refused.
+  ltxInput?: InputReader;
+  // Gives a clip driven by an audio that audio as it was (mix.ts createSoundRestorer). Absent: the clip keeps its own,
+  // and its generation says so.
+  ltxSound?: SoundRestorer;
   // What a flow is called in studioActivity's words: `The flow "Fox"` unless said otherwise (a library entry's).
   named?: (flow: Flow) => string;
   // Makes a Composition's sound once its export is done (mix.ts). Absent: such a run ends in an error. `discard`
@@ -123,6 +130,8 @@ export function createRunner({
   clearForRun = async () => null,
   ltxLookupForMs,
   ltxSilentForMs,
+  ltxInput = async () => Promise.reject(new Error('No input reader is configured on the server')),
+  ltxSound = async () => Promise.reject(new Error('No audio tools are configured on the server')),
   named = (flow) => `The flow "${flow.name}"`,
   mix,
   discard = async () => undefined,
@@ -292,7 +301,7 @@ export function createRunner({
   }
 
   // Runs on an engine of ours (runner/ltx.ts).
-  const ltx = comfy && ltxRuns({ comfy, record, once, pollMs, maxPendingMs, lookupForMs: ltxLookupForMs, silentForMs: ltxSilentForMs, signal });
+  const ltx = comfy && ltxRuns({ comfy, input: ltxInput, restore: ltxSound, record, once, pollMs, maxPendingMs, lookupForMs: ltxLookupForMs, silentForMs: ltxSilentForMs, signal });
   const followLtx = (flowId: string, nodeId: string, pending: PendingJob) =>
     ltx === undefined
       ? void record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'error', [], 'No video engine is configured on the server'))
@@ -449,10 +458,21 @@ export function createRunner({
     if (comfy === undefined || ltx === undefined) return fail(503, 'No video engine is configured on the server');
     const { node, inputs, problems } = runInputs(flow, nodeId);
     if (node === undefined) return fail(404, 'No such flow or node');
-    const ports = resolveInputs(flow, nodeId).edges.map((edge) => edge.port);
+    const { edges } = resolveInputs(flow, nodeId);
+    const ports = edges.map((edge) => edge.port);
     const own = node.params['seed'];
     const seeded = own === undefined || own === '' ? { ...node, params: { ...node.params, seed: seed() } } : node;
-    const built = buildLtxRequest(seeded, inputs, engine, ports);
+    // The clip is as long as its audio, which Studio's ffprobe reads (it is always one of Studio's files).
+    const sounds = edges.filter((edge) => edge.port === 'refAudios').flatMap((edge) => edge.assets.map((asset) => ({ asset, from: edge.from })));
+    const [sound] = sounds;
+    const audioSeconds =
+      sounds.length !== 1 || sound === undefined || sound.asset.type === 'text'
+        ? undefined
+        : await studio.probe(sound.asset.path).then(
+            (probe) => probe.duration ?? new Error(`Studio could not read the length of ${sound.from.name}'s sound`),
+            (error: unknown) => new Error(`Studio could not read ${sound.from.name}'s sound: ${errorText(error)}`),
+          );
+    const built = buildLtxRequest(seeded, inputs, engine, ports, audioSeconds);
     // What LTX cannot use comes before what is missing upstream: it says what to change.
     if (!built.ok) return fail(400, built.errors.join('; '));
     if (problems.length > 0) return refusal(problems);
@@ -461,6 +481,12 @@ export function createRunner({
     try {
       const refused = await clearForRun(engine.id);
       if (refused !== null) return fail(refused.status, refused.error);
+      // Its pictures and sound go to the engine first: the workflow names them there.
+      const names = await ltx.prepare(engine, ltxParamsSchema.parse(built.request.params)).catch((error: unknown) => {
+        console.error(`[runner] sending the inputs to ${engine.label} failed:`, error);
+        return new Error(errorText(error));
+      });
+      if (names instanceof Error) return fail(502, names.message);
       const pending: PendingJob = {
         jobId: ltxJobId(randomUUID()),
         request: built.request,
@@ -472,7 +498,7 @@ export function createRunner({
         withNode(current, nodeId, (one) => (claimable(current, one, chainId) ? { ...one, pendingJob: pending } : one)),
       );
       if (nodeIn(claimed, nodeId)?.pendingJob?.jobId !== pending.jobId) return busy(claimed, nodeId);
-      const submitted = await ltx.submit(engine, pending).catch((error: unknown) => {
+      const submitted = await ltx.submit(engine, pending, names).catch((error: unknown) => {
         console.error(`[runner] submitting to ${engine.label} got no clear answer:`, error);
         return null;
       });

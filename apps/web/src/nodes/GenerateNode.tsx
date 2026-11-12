@@ -47,7 +47,7 @@ import { useNodeRun } from './useNodeRun';
 
 // Image, Video and Upscale: media on top, prompt (none for Upscale) and Run below, params under the card when selected.
 // A Video node on an engine of ours (LTX-2.5) offers that engine's params, shows its state with Start or Stop, and says
-// which inputs it cannot use yet.
+// which inputs it cannot use yet; with an audio connected, the clip is as long as the audio.
 export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
   const caps = useCapabilities();
   const discover = useDiscover();
@@ -67,7 +67,7 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const run = useNodeRun(id, data);
   const updateNode = useCanvas((state) => state.updateNode);
 
-  const options = engine ? ltxOptions(engine, data.params) : caps ? nodeOptions(type, caps, editing, data.params) : undefined;
+  const options = engine ? ltxOptions(engine, data.params, count('refAudios') > 0) : caps ? nodeOptions(type, caps, editing, data.params) : undefined;
   const specs = options?.params ?? {};
   const studioCatalogue = caps ? (type === 'upscale' ? upscaleCatalogue(caps) : modelCatalogue(type, caps, discover, editing)) : null;
   const catalogue = type === 'video' && engines ? withEngines(studioCatalogue, engines) : studioCatalogue;
@@ -97,7 +97,7 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   // Quiet lines under the prompt: why an edit runs another model, what the looks need; on an engine of ours, what it
   // cannot use.
   const notices = engine
-    ? ltxProblems(engine.label, ports, looks.length)
+    ? [...ltxProblems(engine.label, ports, looks.length), ...(shown?.note ? [shown.note] : [])]
     : caps
     ? [
         ...(editing ? [editModelNotice(caps, data.params)].filter((one) => one !== null) : []),

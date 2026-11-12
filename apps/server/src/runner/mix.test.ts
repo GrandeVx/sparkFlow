@@ -5,7 +5,7 @@ import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { lastLines } from '../ffprobe';
 import type { CommandRunner } from '../llm/command';
-import { createMixer } from './mix';
+import { createMixer, createSoundRestorer } from './mix';
 
 const track = { path: 'voice/a b.wav', start: 1, in: 0, out: 2, db: 0, fadeIn: 0, fadeOut: 0, duck: false };
 const mix: Mix = { clips: { db: -3, mute: false }, tracks: [track], duckDb: 12 };
@@ -110,5 +110,33 @@ describe('mixer', () => {
   it('keeps the last lines short', () => {
     expect(lastLines('a\nb\nc\nd')).toBe('b / c / d');
     expect(lastLines('x'.repeat(1000))).toHaveLength(400);
+  });
+});
+
+describe("an engine's clip given its original audio", () => {
+  const restorerOf = (run: CommandRunner) => createSoundRestorer({ studioUrl: 'http://studio', fetch: fakeFetch, mediaDir, run });
+
+  it('downloads the audio, puts it under the picture to its length, keeps the new clip and removes the old one and its work', async () => {
+    await mkdir(mediaDir, { recursive: true });
+    await writeFile(path.join(mediaDir, 'ltx-aaa.mp4'), 'clip');
+    const made = await restorerOf(fakeRun())('@media/ltx-aaa.mp4', 'voice/a b.wav', live());
+    expect(made).toMatch(/^@media\/ltx-[0-9a-f]{12}\.mp4$/);
+    const name = made.slice('@media/'.length);
+    expect(await readdir(mediaDir)).toEqual([name]);
+    expect(await readFile(path.join(mediaDir, name), 'utf8')).toBe('mixed clip+speech');
+    expect(fetched).toEqual(['voice/a b.wav']);
+    const ffmpeg = calls[1] ?? [];
+    expect([ffmpeg[ffmpeg.indexOf('-t') + 1], ffmpeg[ffmpeg.indexOf('-c:v') + 1], ffmpeg.filter((one) => one === '-protocol_whitelist').length]).toEqual(['8.25', 'copy', 2]);
+  });
+
+  it("fails with ffmpeg's last lines or a sound Studio does not have, keeping the old clip and no work", async () => {
+    await mkdir(mediaDir, { recursive: true });
+    await writeFile(path.join(mediaDir, 'ltx-aaa.mp4'), 'clip');
+    await expect(restorerOf(fakeRun({ code: 1, output: 'Invalid data found' }))('@media/ltx-aaa.mp4', 'voice/a b.wav', live())).rejects.toThrow(
+      'Putting the original audio back failed: Invalid data found',
+    );
+    await expect(restorerOf(fakeRun())('@media/ltx-aaa.mp4', 'voice/gone.wav', live())).rejects.toThrow('Studio answered 404');
+    await expect(restorerOf(fakeRun())('renders/x.mp4', 'voice/a b.wav', live())).rejects.toThrow('not one of our own clips');
+    expect(await readdir(mediaDir)).toEqual(['ltx-aaa.mp4']);
   });
 });

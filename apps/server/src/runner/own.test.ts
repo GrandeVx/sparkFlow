@@ -1,8 +1,28 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ownFile, ownUploader, withStudioPaths } from './own';
+import { inputReader, ownFile, ownUploader, withStudioPaths } from './own';
+
+describe("a video engine's inputs", () => {
+  it("reads our own files where they are and Studio's through /files/, capped, leaving no work folder", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'spark-flow-own-'));
+    await writeFile(path.join(dir, 'frame-abc.png'), 'png');
+    const asked: string[] = [];
+    const fetchFn: typeof fetch = async (url) => {
+      asked.push(String(url));
+      return String(url).endsWith('/missing.wav') ? new Response('no', { status: 404 }) : new Response('x'.repeat(String(url).endsWith('/big.wav') ? 20 : 4));
+    };
+    const read = inputReader('http://studio.test', fetchFn, dir, 1_000, 10);
+    const signal = new AbortController().signal;
+    expect(await (await read('@media/frame-abc.png', signal)).text()).toBe('png');
+    expect(await (await read('voice/a take.wav', signal)).text()).toBe('xxxx');
+    expect(asked).toEqual(['http://studio.test/files/voice/a%20take.wav']);
+    await expect(read('voice/missing.wav', signal)).rejects.toThrow('Studio answered 404 for /files/voice/missing.wav');
+    await expect(read('voice/big.wav', signal)).rejects.toThrow('/files/voice/big.wav is larger than');
+    expect(await readdir(dir)).toEqual(['frame-abc.png']);
+  });
+});
 
 describe('own files sent to Studio', () => {
   it('uploads each own file once, again after a failure, and leaves Studio paths alone', async () => {

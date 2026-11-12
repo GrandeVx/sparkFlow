@@ -14,8 +14,8 @@ import { createWorkshop, entryNamed } from './library/workshop';
 import { llmClient, loadServices } from './llm/client';
 import { commandRunner, runCommand } from './llm/command';
 import { createFrameExtractor } from './runner/frame';
-import { createMixer, discarder } from './runner/mix';
-import { ownFile, ownUploader } from './runner/own';
+import { createMixer, createSoundRestorer, discarder } from './runner/mix';
+import { inputReader, ownFile, ownUploader } from './runner/own';
 import { createRunner } from './runner/runner';
 import { createServices } from './services/service';
 import { studioClient } from './studio-client';
@@ -50,7 +50,10 @@ function start() {
   const mix = createMixer({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
   const toStudio = ownUploader(studio.upload, mediaDir);
   const frame = createFrameExtractor({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
-  const runner = createRunner({ store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame });
+  // An engine's run is given its pictures and sound from Studio's files or ours.
+  const ltxInput = inputReader(config.studioUrl, fetch, mediaDir);
+  const ltxSound = createSoundRestorer({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
+  const runner = createRunner({ store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame, ltxInput, ltxSound });
   // The library's pictures: their own flows (one per entry, under <DATA_DIR>/library) and runner, sharing the store
   // and so its locks.
   const pictures = createFlowStore(path.join(config.dataDir, 'library'));

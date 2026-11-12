@@ -1,8 +1,10 @@
 import { ownMediaName, type ResolvedEdge, type StudioRequest } from '@spark-flow/core';
 import { openAsBlob } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { studioDownload } from '../download';
 import type { StudioClient } from '../studio-client';
+import type { InputReader } from './ltx';
 
 // Our own files (a mixed Composition, an engine's clip, a still taken from either) among what the edges give: Studio cannot read them where they are.
 export const ownPaths = (edges: readonly ResolvedEdge[]): string[] => [
@@ -52,5 +54,25 @@ export function ownFile(file: StudioClient['file'], mediaDir: string): StudioCli
     if (name === null) return file(path);
     const data = await readFile(join(mediaDir, name));
     return { type: name.endsWith('.png') ? 'image/png' : 'video/mp4', data: new Uint8Array(data).buffer };
+  };
+}
+
+// Reads an input for another service (a picture or a sound for a video engine): our own files from the media folder,
+// any other through Studio's `/files/` as the mixer does, into a work folder under the media folder (a dot name,
+// never served) that is removed once it is read. Each read takes at most `timeoutMs` and `maxBytes`.
+export function inputReader(studioUrl: string, fetchFn: typeof fetch, mediaDir: string, timeoutMs = 2 * 60_000, maxBytes = 512 * 2 ** 20): InputReader {
+  const download = studioDownload(studioUrl, fetchFn, timeoutMs, maxBytes);
+  return async (path, signal) => {
+    const own = ownMediaName(path);
+    if (own !== null) return new Blob([new Uint8Array(await readFile(join(mediaDir, own)))]);
+    await mkdir(mediaDir, { recursive: true });
+    const work = await mkdtemp(join(mediaDir, '.input-'));
+    try {
+      const file = join(work, 'input');
+      await download(path, file, signal);
+      return new Blob([new Uint8Array(await readFile(file))]);
+    } finally {
+      await rm(work, { recursive: true, force: true }).catch(() => undefined);
+    }
   };
 }

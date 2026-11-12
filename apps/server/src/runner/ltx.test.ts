@@ -75,11 +75,11 @@ describe('runner: a Video node on LTX-2.5', () => {
   });
 
   it('refuses inputs it cannot use and a stopped engine, and records nothing', async () => {
-    await seed([pictureNode('p'), ltxNode({}, { looks: [{ id: 'r', strength: 1 }] })], [edge('p', 'v', 'first')]);
+    await seed([pictureNode('p'), ltxNode({}, { looks: [{ id: 'r', strength: 1 }] })], [edge('p', 'v', 'refs')]);
     expect(await runnerOf().run(flowId, 'v')).toEqual({
       status: 400,
       body: {
-        error: 'LTX-2.5 cannot use the first frame yet: disconnect it or choose a Studio engine; LTX-2.5 cannot use looks yet: remove them or choose a Studio engine',
+        error: 'LTX-2.5 cannot use the reference images yet: disconnect it or choose a Studio engine; LTX-2.5 cannot use looks yet: remove them or choose a Studio engine',
       },
     });
     await seed([ltxNode()]);
@@ -87,6 +87,103 @@ describe('runner: a Video node on LTX-2.5', () => {
     expect(await runnerOf().run(flowId, 'v')).toEqual({ status: 503, body: { error: 'LTX-2.5 is not running' } });
     expect(await nodeOf()).toMatchObject({ generations: [] });
     expect((await nodeOf())?.pendingJob).toBeUndefined();
+  });
+
+  it('sends its first and last frames and its audio to ComfyUI first, and makes the clip as long as the audio', async () => {
+    const probed: string[] = [];
+    let duration = 1.9;
+    const studioWith = new Proxy({} as StudioClient, {
+      get: (_, name) => (name === 'probe' ? async (one: string) => (probed.push(one), { width: null, height: null, duration, sound: true }) : () => Promise.reject(new Error(`Studio was asked ${String(name)}`))),
+    });
+    const read: string[] = [];
+    const ltxInput = async (one: string) => (read.push(one), new Blob([`bytes of ${one}`]));
+    const still = node('f', 'upload', { asset: { type: 'image', path: '@media/frame-abc.png' } });
+    const sound = node('s', 'upload', { name: 'Take', asset: { type: 'audio', path: 'voice/take.wav' } });
+    await seed([pictureNode('p'), still, sound, ltxNode({ size: '1024x576' })], [edge('p', 'v', 'first'), edge('f', 'v', 'last'), edge('s', 'v', 'refAudios')]);
+    expect(await runnerOf({ studio: studioWith, ltxInput }).run(flowId, 'v')).toMatchObject({ status: 202 });
+    expect([probed, read.toSorted()]).toEqual([['voice/take.wav'], ['@media/frame-abc.png', 'scouts/p.png', 'voice/take.wav']]);
+    // Named by their content in ComfyUI's input folder, with their type's suffix.
+    const files = comfy.inputs();
+    const named = (content: string) => Object.keys(files).find((name) => files[name] === content);
+    expect(Object.keys(files).every((name) => /^spark-flow-[0-9a-f]{24}\.(png|wav)$/.test(name))).toBe(true);
+    const id = await promptId();
+    expect(comfy.sent(id)).toMatchObject({
+      '11': { inputs: { image: named('bytes of scouts/p.png') } },
+      '12': { inputs: { image: named('bytes of @media/frame-abc.png') } },
+      '13': { inputs: { audio: named('bytes of voice/take.wav') } },
+      '14': { inputs: { mode: 'i2v', width: 2048, height: 1152, length: 49, reference_audio: ['13', 0] } },
+    });
+    expect((await nodeOf())?.pendingJob?.request.params).toMatchObject({ frames: 49, first: 'scouts/p.png', last: '@media/frame-abc.png', audio: 'voice/take.wav' });
+
+    // Audio longer than the longest clip, an input ComfyUI would not take, one we could not read: refused, nothing recorded.
+    duration = 31;
+    await seed([sound, ltxNode()], [edge('s', 'v', 'refAudios')]);
+    expect(await runnerOf({ studio: studioWith, ltxInput }).run(flowId, 'v')).toEqual({
+      status: 400,
+      body: { error: 'The audio is 31 s long; LTX-2.5 makes clips of up to 20 s: trim it or connect a shorter one' },
+    });
+    duration = 3;
+    comfy.state.uploadFails = true;
+    expect(await runnerOf({ studio: studioWith, ltxInput }).run(flowId, 'v')).toEqual({
+      status: 502,
+      body: { error: expect.stringMatching(/^The inputs could not be sent to LTX-2.5: LTX-2.5 answered 500 to the upload of spark-flow-[0-9a-f]{24}\.wav$/) },
+    });
+    comfy.state.uploadFails = false;
+    const unreadable = async () => Promise.reject(new Error('Studio answered 404 for /files/voice/take.wav'));
+    expect(await runnerOf({ studio: studioWith, ltxInput: unreadable }).run(flowId, 'v')).toEqual({
+      status: 502,
+      body: { error: 'The inputs could not be sent to LTX-2.5: Studio answered 404 for /files/voice/take.wav' },
+    });
+    const broken = new Proxy({} as StudioClient, { get: () => () => Promise.reject(new Error('Studio is unreachable')) });
+    expect(await runnerOf({ studio: broken, ltxInput }).run(flowId, 'v')).toEqual({ status: 400, body: { error: "Studio could not read Take's sound: Studio is unreachable" } });
+    expect(await nodeOf()).toMatchObject({ generations: [] });
+    expect((await nodeOf())?.pendingJob).toBeUndefined();
+    expect(comfy.queued()).toEqual([id]);
+  });
+
+  it('gives a clip driven by an audio that audio as it was, or keeps its own and says so', async () => {
+    const studioWith = new Proxy({} as StudioClient, {
+      get: (_, name) => (name === 'probe' ? async () => ({ width: null, height: null, duration: 2.09, sound: true }) : () => Promise.reject(new Error(`Studio was asked ${String(name)}`))),
+    });
+    const ltxInput = async (one: string) => new Blob([one]);
+    const restored: string[][] = [];
+    let failing = false;
+    const ltxSound = async (clip: string, audio: string) => {
+      restored.push([clip, audio]);
+      if (failing) throw new Error('Putting the original audio back failed: Invalid data found');
+      return '@media/ltx-restored.mp4';
+    };
+    const sound = node('s', 'upload', { asset: { type: 'audio', path: 'voice/take.wav' } });
+    for (const fails of [false, true]) {
+      failing = fails;
+      await seed([sound, ltxNode()], [edge('s', 'v', 'refAudios')]);
+      await runnerOf({ studio: studioWith, ltxInput, ltxSound }).run(flowId, 'v');
+      const id = await promptId();
+      expect(comfy.sent(id)).toMatchObject({ '14': { inputs: { length: 57 } } });
+      comfy.run(id);
+      comfy.succeed(id);
+      await vi.waitFor(async () => expect((await nodeOf())?.generations).toHaveLength(1));
+      const [made] = (await nodeOf())?.generations ?? [];
+      expect(restored.at(-1)).toEqual([expect.stringMatching(/^@media\/ltx-[0-9a-f]{12}\.mp4$/), 'voice/take.wav']);
+      expect(made).toMatchObject(
+        fails
+          ? {
+              status: 'ok',
+              assets: [{ path: restored.at(-1)?.[0] }],
+              note: "The clip keeps LTX-2.5's own audio: the original could not be put back (Putting the original audio back failed: Invalid data found)",
+            }
+          : { status: 'ok', assets: [{ path: '@media/ltx-restored.mp4' }] },
+      );
+      if (!fails) expect(made?.note).toBeUndefined();
+    }
+    // A clip made from no audio keeps its own: nothing to put back.
+    await seed([ltxNode()]);
+    await runnerOf({ ltxSound }).run(flowId, 'v');
+    const id = await promptId();
+    comfy.run(id);
+    comfy.succeed(id);
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toHaveLength(1));
+    expect(restored).toHaveLength(2);
   });
 
   it("records ComfyUI's refusal and a failed run in its words", async () => {

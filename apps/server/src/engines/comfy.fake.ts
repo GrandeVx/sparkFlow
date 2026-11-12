@@ -20,8 +20,11 @@ export function fakeComfy() {
   let number = 0;
   // `atomic`: it has `POST /api/jobs/{id}/cancel` (an older one answers 404); `cancelFails`: that cancel answers 500;
   // `holdSubmits`: a submit's answer is lost, and the run reaches the queue only on `arrive()`; `startsOnDelete`: a
-  // pending run starts just before it would be taken out of the queue; `endless`: a clip download never ends.
-  const state = { up: true, ignoreId: false, atomic: true, cancelFails: false, holdSubmits: false, startsOnDelete: null as string | null, endless: false };
+  // pending run starts just before it would be taken out of the queue; `endless`: a clip download never ends;
+  // `uploadFails`: an upload answers 500.
+  const state = { up: true, ignoreId: false, atomic: true, cancelFails: false, holdSubmits: false, startsOnDelete: null as string | null, endless: false, uploadFails: false };
+  // The files in its input folder, by name.
+  let inputs: Record<string, string> = {};
   let held: Run[] = [];
   const calls: { method: string; path: string; body: unknown }[] = [];
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -41,6 +44,14 @@ export function fakeComfy() {
     if (!state.up) throw new TypeError('fetch failed');
     const route = `${method} ${url.pathname}`;
     if (route === 'GET /system_stats') return json({ system: {} });
+    if (route === 'POST /upload/image') {
+      if (state.uploadFails) return json({ error: 'boom' }, 500);
+      const file = init?.body instanceof FormData ? init.body.get('image') : null;
+      if (!(file instanceof File)) return new Response('', { status: 400 });
+      const content = await file.text();
+      inputs = { ...inputs, [file.name]: content };
+      return json({ name: file.name, subfolder: '', type: 'input' });
+    }
     if (route === 'POST /prompt') {
       const sent = body as { prompt: Run['prompt']; prompt_id: string };
       if (sent.prompt['2']?.inputs['text'] === 'refuse me') {
@@ -100,6 +111,7 @@ export function fakeComfy() {
     calls,
     // The ids queued, in order, and the workflow sent for each.
     queued: () => pending.map((one) => one.id),
+    inputs: () => inputs,
     sent: (id: string) => find(id)?.prompt ?? (history[id] as { prompt?: unknown[] } | undefined)?.prompt?.[2],
     run(id: string) {
       const run = pending.find((one) => one.id === id);

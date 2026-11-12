@@ -40,6 +40,9 @@ export type ComfyClient = {
   engines: readonly VideoEngine[];
   // Whether `health` answers within a short time.
   reachable(engine: VideoEngine): Promise<boolean>;
+  // Puts `file` in ComfyUI's input folder (`POST /upload/image`, which writes any file: LoadImage and LoadAudio read
+  // from there) and resolves with its name there. A file of that name with the same content is kept, not written again.
+  upload(engine: VideoEngine, file: Blob, name: string): Promise<string>;
   // Queues `workflow` under our `promptId`; a refusal carries ComfyUI's reasons in words.
   submit(engine: VideoEngine, workflow: ComfyWorkflow, promptId: string): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
   where(engine: VideoEngine, promptId: string): Promise<Place>;
@@ -106,6 +109,15 @@ export function comfyClient(engines: readonly VideoEngine[], fetchFn: typeof fet
       } catch {
         return false;
       }
+    },
+    async upload(engine, file, name) {
+      const body = new FormData();
+      body.append('image', file, name);
+      const res = await call(engine, '/upload/image', { method: 'POST', body }, comfySubmitTimeout);
+      if (!res.ok) throw new Error(`${engine.label} answered ${res.status} to the upload of ${name}`);
+      const saved = z.looseObject({ name: z.string().min(1), subfolder: z.string().catch('') }).parse(await res.json());
+      if (saved.subfolder !== '') throw new Error(`${engine.label} kept ${name} in ${saved.subfolder}, not in its input folder`);
+      return saved.name;
     },
     async submit(engine, workflow, promptId) {
       const res = await post(engine, '/prompt', { prompt: workflow, prompt_id: promptId, client_id: 'spark-flow' }, comfySubmitTimeout);

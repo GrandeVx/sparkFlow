@@ -32,7 +32,10 @@ export function inputsHash(flow: Flow, nodeId: string, caps?: Capabilities): str
   // An export: what it would be made of, so an equal export is not out of date (a reordered edge list, a disconnected
   // clip's leftover trim).
   if (node.type === 'composition') return hash(JSON.stringify([node.type, compositionKey(node, resolveInputs(flow, nodeId).edges)]));
-  const params = Object.entries(node.params).toSorted(([a], [b]) => a.localeCompare(b));
+  // A Video node on an engine of ours with an audio connected is as long as the audio: its own length (`frames`, a
+  // param Studio does not have) is hidden and counts for nothing.
+  const hidden = node.type === 'video' && (inputs['refAudios'] ?? []).length > 0 ? ['frames'] : [];
+  const params = Object.entries(node.params).filter(([key]) => !hidden.includes(key)).toSorted(([a], [b]) => a.localeCompare(b));
   const ports = Object.entries(inputs).toSorted(([a], [b]) => a.localeCompare(b));
   // Looks only when there are some, so the outputs of nodes without them stay up to date.
   const looks = node.looks === undefined || node.looks.length === 0 ? [] : [node.looks];

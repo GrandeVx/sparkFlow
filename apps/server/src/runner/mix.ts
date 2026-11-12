@@ -1,4 +1,4 @@
-import { mixArgs, ownMediaName, ownMediaPath, uploadSuffixes, type Mix } from '@spark-flow/core';
+import { ltxSoundArgs, mixArgs, ownMediaName, ownMediaPath, uploadSuffixes, type Mix } from '@spark-flow/core';
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -81,6 +81,39 @@ export function createMixer({ studioUrl, fetch: fetchFn, mediaDir: given, run, t
     } catch (error) {
       stop.abort();
       throw error;
+    } finally {
+      await rm(work, { recursive: true, force: true }).catch((error: unknown) => console.error(`[mix] removing ${work} failed:`, error));
+    }
+  };
+}
+
+// Gives the clip at `clip` (one of our own files, an engine's) the audio at `audio` (a path in Studio's data folder) in
+// place of its own, and resolves with the new clip's asset path; the old clip is removed. Rejects with a reason a node
+// can show; `signal` stops it.
+export type SoundRestorer = (clip: string, audio: string, signal: AbortSignal) => Promise<string>;
+
+// As a mix: the audio is downloaded through Studio's `/files/` into a work folder (a `.mix-` one, which a start sweeps),
+// ffprobe reads the clip's length, ffmpeg writes the new clip there, and it is moved into the media folder.
+export function createSoundRestorer({ studioUrl, fetch: fetchFn, mediaDir: given, run, timeoutMs = 10 * 60_000, maxBytes = 2 * 2 ** 30 }: MixerOptions): SoundRestorer {
+  const mediaDir = resolve(given);
+  const download = studioDownload(studioUrl, fetchFn, timeoutMs, maxBytes);
+  return async (clip, audio, signal) => {
+    const own = ownMediaName(clip);
+    if (own === null) throw new Error(`${clip} is not one of our own clips`);
+    const video = join(mediaDir, own);
+    const work = await mkdtemp(join(mediaDir, '.mix-'));
+    try {
+      const sound = join(work, `audio${suffixOf(audio)}`);
+      await download(audio, sound, signal);
+      const probe = await ffprobe(run, video, timeoutMs, signal);
+      const duration = probe.picture ?? probe.duration ?? null;
+      if (duration === null) throw new Error('ffprobe could not read the length of the clip');
+      const output = join(work, 'clip.mp4');
+      await ran(run, ltxSoundArgs({ video, audio: sound, output }, duration), timeoutMs, signal, 'Putting the original audio back');
+      const name = `ltx-${randomBytes(6).toString('hex')}.mp4`;
+      await rename(output, join(mediaDir, name));
+      await rm(video, { force: true });
+      return ownMediaPath(name);
     } finally {
       await rm(work, { recursive: true, force: true }).catch((error: unknown) => console.error(`[mix] removing ${work} failed:`, error));
     }

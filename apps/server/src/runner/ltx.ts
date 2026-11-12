@@ -1,15 +1,26 @@
-import { ltxOutputNode, ltxParamsSchema, ltxWorkflow, type Generation, type PendingJob, type VideoEngine } from '@spark-flow/core';
+import { ltxOutputNode, ltxParamsSchema, ltxWorkflow, uploadSuffixes, type Generation, type LtxParams, type PendingJob, type VideoEngine } from '@spark-flow/core';
+import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { comfySubmitTimeout, endedRun, type ComfyClient } from '../engines/comfy';
+import type { SoundRestorer } from './mix';
 import { ageMs, generation } from './results';
 
 // A run on an engine's ComfyUI is `ltx-<prompt id>`: we choose the prompt id, so the run is recorded before it is sent.
 export const ltxJobId = (promptId: string) => `ltx-${promptId}`;
 const promptIdOf = (jobId: string) => jobId.replace(/^ltx-/, '');
 
+// Reads an input of a run (a picture, a sound) by its asset path: Studio's, or one of our own files.
+export type InputReader = (path: string, signal: AbortSignal) => Promise<Blob>;
+
+const inputSuffixes = [...uploadSuffixes.image, ...uploadSuffixes.audio];
+
 export type LtxRuns = {
-  // Sends the run's workflow to the engine under the run's prompt id. Throws when the engine gives no clear answer.
-  submit(engine: VideoEngine, pending: PendingJob): ReturnType<ComfyClient['submit']>;
+  // Puts the run's inputs (its first and last frames, its audio) in the engine's input folder, and resolves with the
+  // name each path has there. Throws with a reason a node can show.
+  prepare(engine: VideoEngine, params: LtxParams, signal?: AbortSignal): Promise<Record<string, string>>;
+  // Sends the run's workflow to the engine under the run's prompt id, its inputs by the `names` prepare gave. Throws
+  // when the engine gives no clear answer.
+  submit(engine: VideoEngine, pending: PendingJob, names: Readonly<Record<string, string>>): ReturnType<ComfyClient['submit']>;
   // Follows a run to its end (after a restart of our server too) and records its generation.
   follow(flowId: string, nodeId: string, pending: PendingJob): void;
   // Takes the run out of ComfyUI's queue or interrupts it, or stops saving its clip; once ComfyUI confirms, a
@@ -25,6 +36,9 @@ export type LtxRuns = {
 
 type Options = {
   comfy: ComfyClient;
+  input: InputReader;
+  // Gives a clip the original audio that drove it in place of LTX's own (mix.ts createSoundRestorer).
+  restore: SoundRestorer;
   // Records the generation that ended `pending`, retrying until the write succeeds.
   record(flowId: string, nodeId: string, pending: PendingJob, ended: Generation): Promise<void>;
   // Runs a task once per key in the background.
@@ -43,7 +57,7 @@ type Followed = { engine: VideoEngine; flowId: string; nodeId: string; pending: 
 
 // Polls the engine's queue and history until the run ends, then downloads its clip into our media folder. A run the
 // engine no longer knows (stopped or restarted) is an error; one we cancelled is cancelled however it ends.
-export function ltxRuns({ comfy, record, once, pollMs, maxPendingMs, lookupForMs = comfySubmitTimeout + 30_000, silentForMs = 3 * 60_000, signal }: Options): LtxRuns {
+export function ltxRuns({ comfy, input, restore, record, once, pollMs, maxPendingMs, lookupForMs = comfySubmitTimeout + 30_000, silentForMs = 3 * 60_000, signal }: Options): LtxRuns {
   // The runs being followed, by job id.
   const followed = new Map<string, Followed>();
   // Runs about to be sent, by a key of their own, with their engine's id.
@@ -68,8 +82,23 @@ export function ltxRuns({ comfy, record, once, pollMs, maxPendingMs, lookupForMs
     if (!result.ok) return generation(jobId, request, result.cancelled ? 'cancelled' : 'error', [], result.cancelled ? undefined : result.error);
     const controller = new AbortController();
     downloads.set(jobId, controller);
-    return comfy.download(engine, result.file, signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal])).then(
-      (path) => generation(jobId, request, 'ok', [{ type: 'video', path }]),
+    const within = signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]);
+    const audio = ltxParamsSchema.safeParse(request.params).data?.audio;
+    return comfy.download(engine, result.file, within).then(
+      async (path) => {
+        const made = generation(jobId, request, 'ok', [{ type: 'video', path }]);
+        if (audio === undefined) return made;
+        // The audio that drove the clip, as it was: LTX's is made from it through its audio VAE. Should it fail, the
+        // clip keeps LTX's.
+        return restore(path, audio, within).then(
+          (restored) => generation(jobId, request, 'ok', [{ type: 'video', path: restored }]),
+          (error: unknown) => {
+            if (controller.signal.aborted) return generation(jobId, request, 'cancelled');
+            console.error(`[runner] putting the original audio back under the clip of ${jobId} failed:`, error);
+            return { ...made, note: `The clip keeps ${engine.label}'s own audio: the original could not be put back (${error instanceof Error ? error.message : String(error)})` };
+          },
+        );
+      },
       (error: unknown) => {
         if (controller.signal.aborted) return generation(jobId, request, 'cancelled');
         console.error(`[runner] downloading the clip of ${jobId} failed:`, error);
@@ -102,9 +131,31 @@ export function ltxRuns({ comfy, record, once, pollMs, maxPendingMs, lookupForMs
     await record(one.flowId, one.nodeId, pending, generation(jobId, request, 'cancelled'));
   }
 
+  // Each input is named by its content (the same picture is one file however often it is sent) and its type's suffix.
+  async function sent(engine: VideoEngine, path: string, signal: AbortSignal): Promise<readonly [string, string]> {
+    const suffix = inputSuffixes.find((one) => path.toLowerCase().endsWith(one));
+    if (suffix === undefined) throw new Error(`${path} is not a picture or a sound ${engine.label} can read`);
+    const file = await input(path, signal);
+    const digest = createHash('sha256').update(new Uint8Array(await file.arrayBuffer())).digest('hex');
+    return [path, await comfy.upload(engine, file, `spark-flow-${digest.slice(0, 24)}${suffix}`)] as const;
+  }
+
   return {
-    submit: (engine, pending) =>
-      comfy.submit(engine, ltxWorkflow(ltxParamsSchema.parse(pending.request.params), 'video/spark-flow'), promptIdOf(pending.jobId)),
+    async prepare(engine, params, given) {
+      const paths = [...new Set([params.first, params.last, params.audio].filter((one) => one !== undefined))];
+      const stop = new AbortController();
+      const within = AbortSignal.any([stop.signal, ...(given ? [given] : []), ...(signal ? [signal] : [])]);
+      try {
+        return Object.fromEntries(await Promise.all(paths.map((path) => sent(engine, path, within))));
+      } catch (error) {
+        // The first to fail stops the others.
+        stop.abort();
+        throw new Error(`The inputs could not be sent to ${engine.label}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      }
+    },
+
+    submit: (engine, pending, names) =>
+      comfy.submit(engine, ltxWorkflow(ltxParamsSchema.parse(pending.request.params), 'video/spark-flow', names), promptIdOf(pending.jobId)),
 
     follow(flowId, nodeId, pending) {
       once(pending.jobId, async () => {
