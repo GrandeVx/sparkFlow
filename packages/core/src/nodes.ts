@@ -66,6 +66,15 @@ export const nodeTypes = {
   upscale: { inputs: [{ id: 'video', label: 'Video', type: 'video' }], outputs: ['video'] },
   // A still from the connected clip, at `params.at` (frame.ts). Required, as for Upscale.
   frame: { inputs: [{ id: 'video', label: 'Video', type: 'video' }], outputs: ['image'] },
+  // A part of the connected clip or sound, from `params.from` to `params.to` (trim.ts): one of the two ports is
+  // connected, and the node gives what it takes (`params.media`, see outputTypes).
+  trim: {
+    inputs: [
+      { id: 'video', label: 'Video', type: 'video' },
+      { id: 'audio', label: 'Audio', type: 'audio' },
+    ],
+    outputs: ['video', 'audio'],
+  },
   // The clips in the order and with the trims the node keeps, and the audio tracks mixed under them (composition.ts).
   // The audio port's id is the one it had when it took one song.
   composition: {

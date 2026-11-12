@@ -1,5 +1,5 @@
 import { frameAtTime, type MediaAsset } from '@spark-flow/core';
-import { Aperture, CircleAlert, CircleSlash, type LucideIcon } from 'lucide-react';
+import { Aperture, CircleAlert, CircleSlash, Scissors, type LucideIcon } from 'lucide-react';
 import { useRef, type Ref, type SyntheticEvent } from 'react';
 import { fileUrl } from '../api/studio';
 import { claim, release } from '../audio/player';
@@ -18,7 +18,13 @@ export const oneAtATime = {
 // Wide enough for a node's width on a sharp screen at 100% and more.
 const PICTURE_WIDTH = 1024;
 
-// `frameFrom`: the node showing a clip, which offers "Use this frame" on its player.
+// A player's buttons: beside a sound, and over a clip (shown on hover or focus).
+const plain =
+  'nodrag flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none';
+const overlay =
+  'nodrag flex size-8 shrink-0 items-center justify-center rounded-lg bg-black/60 text-fg opacity-0 backdrop-blur-md transition-opacity group-hover/player:opacity-100 hover:bg-black/75 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none [@media(hover:none)]:opacity-100';
+
+// `frameFrom`: the node showing a clip or a sound, which offers "Use this frame" (a clip) and "Trim" on its player.
 export function Media({ asset, frameFrom }: { asset: MediaAsset; frameFrom?: string }) {
   const src = fileUrl(asset.path);
   switch (asset.type) {
@@ -28,8 +34,9 @@ export function Media({ asset, frameFrom }: { asset: MediaAsset; frameFrom?: str
       return frameFrom === undefined ? <Video path={asset.path} /> : <FramedVideo path={asset.path} from={frameFrom} />;
     case 'audio':
       return (
-        <div className="bg-media px-3 py-3">
-          <audio src={src} controls preload="metadata" {...oneAtATime} className="nodrag h-9 w-full" />
+        <div className="flex items-center gap-2 bg-media px-3 py-3">
+          <audio src={src} controls preload="metadata" {...oneAtATime} className="nodrag h-9 min-w-0 flex-1" />
+          {frameFrom !== undefined && <TrimButton from={frameFrom} media="audio" className={plain} />}
         </div>
       );
   }
@@ -54,8 +61,19 @@ function Video({ path, video }: { path: string; video?: Ref<HTMLVideoElement> })
   );
 }
 
-// A clip with "Use this frame" over its player (on hover or focus): a Frame node beside the clip's node, taking the
-// still where the player is (the last frame at its end), which runs at once.
+// "Trim": a Trim node beside the node, cutting the whole of its clip or sound until its times are chosen; it does not run.
+export function TrimButton({ from, media, className }: { from: string; media: 'video' | 'audio'; className: string }) {
+  return (
+    <Tooltip label="Trim">
+      <button type="button" aria-label="Trim" onClick={() => useCanvas.getState().addTrim(from, media)} className={className}>
+        <Scissors className="size-4" strokeWidth={1.75} />
+      </button>
+    </Tooltip>
+  );
+}
+
+// A clip with "Use this frame" and "Trim" over its player (on hover or focus). The first is a Frame node beside the
+// clip's node, taking the still where the player is (the last frame at its end), which runs at once.
 function FramedVideo({ path, from }: { path: string; from: string }) {
   const video = useRef<HTMLVideoElement>(null);
   const take = () => {
@@ -67,16 +85,14 @@ function FramedVideo({ path, from }: { path: string; from: string }) {
   return (
     <div className="group/player relative">
       <Video path={path} video={video} />
-      <Tooltip label="Use this frame">
-        <button
-          type="button"
-          aria-label="Use this frame"
-          onClick={take}
-          className="nodrag absolute right-2.5 bottom-12 flex size-8 items-center justify-center rounded-lg bg-black/60 text-fg opacity-0 backdrop-blur-md transition-opacity group-hover/player:opacity-100 hover:bg-black/75 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none [@media(hover:none)]:opacity-100"
-        >
-          <Aperture className="size-4" strokeWidth={1.75} />
-        </button>
-      </Tooltip>
+      <div className="absolute right-2.5 bottom-12 flex gap-1.5">
+        <TrimButton from={from} media="video" className={overlay} />
+        <Tooltip label="Use this frame">
+          <button type="button" aria-label="Use this frame" onClick={take} className={overlay}>
+            <Aperture className="size-4" strokeWidth={1.75} />
+          </button>
+        </Tooltip>
+      </div>
     </div>
   );
 }

@@ -1,0 +1,87 @@
+import type { LtxModels, PackageView } from '@spark-flow/core';
+
+// The ComfyUI model folder a file goes in, and the loader input that takes it.
+export type ModelKind = 'diffusion_models' | 'text_encoders' | 'vae';
+export type PackageFile = {
+  role: keyof LtxModels;
+  kind: ModelKind;
+  // Where it is on Hugging Face: `revision` is a commit, so the content cannot change under us.
+  repo: string;
+  revision: string;
+  path: string;
+  size: number;
+  sha256: string;
+};
+
+export type ModelPackage = Pick<PackageView, 'id' | 'label' | 'family' | 'variant' | 'needsToken' | 'licence' | 'repo'> & {
+  files: readonly PackageFile[];
+  // A package installed by hand outside our data folder (root-owned, read-only to us): its files are at
+  // `<installedAt>/<kind>/<file name>` and ComfyUI's own extra_model_paths.yaml names them without a folder. We neither
+  // install nor delete it.
+  installedAt?: string;
+};
+
+const licence = 'LTX-2.x Community License Agreement';
+const official = { repo: 'Lightricks/LTX-2.5', revision: '49b093a39c19169a8a81721dcc541e07e945232f' };
+const gguf = { repo: 'unsloth/LTX-2.5-GGUF', revision: 'ac3c540c6025903784336e99b2dc179385c4c3b7' };
+// An ungated mirror of the official repo with the same layout and VAEs; its text encoder differs from the official one.
+const mirror = { repo: 'comfyicu/LTX-2.5', revision: '1026e00f808dbd9601911479b22d65b760737dc8' };
+const uncensored = { repo: 'ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8', revision: '592aaa11f13a7e480169455aa885f58c42d89766' };
+const vaes = (from: { repo: string; revision: string }, prefix = 'vae/'): PackageFile[] => [
+  { ...from, role: 'video_vae_name', kind: 'vae', path: `${prefix}ltx-2.5-video-vae-bf16.safetensors`, size: 1_472_223_346, sha256: '847e14ca7f3355debca0cea4eaa24ac0fbcdf0061da054ac89ca638a869ddba3' },
+  { ...from, role: 'audio_vae_name', kind: 'vae', path: `${prefix}ltx-2.5-audio-vae-bf16.safetensors`, size: 364_866_540, sha256: 'c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5' },
+];
+
+// Sizes and sha256 as Hugging Face listed them on 2026-11-12 (`/api/models/<repo>/revision/<revision>?blobs=true`).
+export const modelPackages: readonly ModelPackage[] = [
+  {
+    id: 'ltx25-official',
+    label: 'LTX-2.5 official (int8)',
+    family: 'ltx25',
+    variant: 'official',
+    needsToken: true,
+    licence,
+    repo: official.repo,
+    files: [
+      { ...official, role: 'unet_name', kind: 'diffusion_models', path: 'diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors', size: 21_504_034_224, sha256: 'c4279eeff115cbeaca494bd2183e7d768c38fe85a184dc6afbb7159157c44334' },
+      { ...official, role: 'clip_name', kind: 'text_encoders', path: 'text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors', size: 15_372_969_374, sha256: '6ce688a0aa98a5fa36a9f1e6c3f42152a498cc2b53ee8c15674c64244f91487f' },
+      ...vaes(official),
+    ],
+  },
+  {
+    id: 'ltx25-community',
+    label: 'LTX-2.5 community (GGUF Q8)',
+    family: 'ltx25',
+    variant: 'community',
+    needsToken: false,
+    licence,
+    repo: gguf.repo,
+    files: [
+      { ...gguf, role: 'unet_name', kind: 'diffusion_models', path: 'distilled/ltx-2.5-22b-distilled-Q8_0.gguf', size: 22_779_666_816, sha256: '110f262ab19e1580613fd6d0cc9a58b91ddfd79b5dc603d137f4ba3b62a874ba' },
+      { ...mirror, role: 'clip_name', kind: 'text_encoders', path: 'text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors', size: 15_372_971_786, sha256: '09a89e084de1a149c3de60cfe9dfd3e5161967eb09eea39e806fcdeffdd568de' },
+      ...vaes(mirror),
+    ],
+  },
+  {
+    id: 'ltx25-uncensored',
+    label: 'LTX-2.5 uncensored v1.1 (FP8)',
+    family: 'ltx25',
+    variant: 'uncensored',
+    needsToken: false,
+    // The repo states none ("unknown"); it is a fine-tune of LTX-2.5.
+    licence: `Not stated (a fine-tune of LTX-2.5: ${licence})`,
+    repo: uncensored.repo,
+    installedAt: '/opt/ai/ltx25-lab/community/split',
+    files: [
+      { ...uncensored, role: 'unet_name', kind: 'diffusion_models', path: 'split/diffusion_models/ltx25_uncensored_v1.1-fp8_scaled.safetensors', size: 21_473_651_432, sha256: '25a62cfdbcf7337c5c610447ce446330d21ccde44c8d31a4ae725bab0a9e9de9' },
+      { ...uncensored, role: 'clip_name', kind: 'text_encoders', path: 'split/text_encoders/gemma4_12b_ltx25_uncensored-int8.safetensors', size: 13_157_517_698, sha256: '61e0ada28e8e016e5c5bbd7a830b0c4ed4a574a203e0d7d347db6474b77d00c9' },
+      { ...uncensored, role: 'video_vae_name', kind: 'vae', path: 'split/vae/ltx25_uncensored_video_vae.safetensors', size: 1_472_223_346, sha256: '847e14ca7f3355debca0cea4eaa24ac0fbcdf0061da054ac89ca638a869ddba3' },
+      { ...uncensored, role: 'audio_vae_name', kind: 'vae', path: 'split/vae/ltx25_uncensored_audio_vae.safetensors', size: 364_866_540, sha256: 'c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5' },
+    ],
+  },
+];
+
+// The variant each family runs on until one is activated: the one installed before packages existed.
+export const defaultActive: Readonly<Record<ModelPackage['family'], string>> = { ltx25: 'ltx25-uncensored' };
+
+export const fileName = (file: PackageFile) => file.path.split('/').at(-1) ?? file.path;

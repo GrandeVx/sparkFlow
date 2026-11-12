@@ -14,9 +14,13 @@ import { createWorkshop, entryNamed } from './library/workshop';
 import { llmClient, loadServices } from './llm/client';
 import { commandRunner, runCommand } from './llm/command';
 import { createFrameExtractor } from './runner/frame';
+import { createTrimmer } from './runner/trim';
 import { createMixer, createSoundRestorer, discarder } from './runner/mix';
 import { inputReader, ownFile, ownUploader } from './runner/own';
 import { createRunner } from './runner/runner';
+import { createPackages } from './packages/installer';
+import { hfBaseUrl } from './packages/hf';
+import { tokenStore } from './packages/token';
 import { createServices } from './services/service';
 import { createRunStats } from './stats';
 import { studioClient } from './studio-client';
@@ -54,6 +58,7 @@ function start() {
   const mix = createMixer({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
   const toStudio = ownUploader(studio.upload, mediaDir);
   const frame = createFrameExtractor({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
+  const trim = createTrimmer({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
   // An engine's run is given its pictures and sound from Studio's files or ours.
   const ltxInput = inputReader(config.studioUrl, fetch, mediaDir);
   const ltxSound = createSoundRestorer({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
@@ -63,7 +68,18 @@ function start() {
     presets: async () => Object.fromEntries(Object.entries((await studio.capabilities()).state.presets).map(([id, preset]) => [id, preset.size])),
   });
   const recorded = () => stats.invalidate();
-  const runner = createRunner({ recorded, store, studio, llm, comfy, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame, ltxInput, ltxSound });
+  // The engines' model packages, downloaded into <DATA_DIR>/models; an engine's run loads its active one. A package
+  // is changed only while its engine (the family's id) is stopped.
+  const tokens = tokenStore(config.dataDir);
+  const engineBusy = async (family: string) => {
+    const engine = comfy.engines.find((one) => one.id === family);
+    if (engine === undefined) return null;
+    const service = await services.view(engineService(engine), await comfy.reachable(engine));
+    return service === undefined || service.state === 'stopped' || service.state === 'failed' ? null : `${engine.label} is ${service.state}: stop it first`;
+  };
+  const packages = createPackages({ modelsDir: path.resolve(config.dataDir, 'models'), hub: { baseUrl: hfBaseUrl, fetch }, tokens, engineBusy });
+  const ltxModels = (engineId: string) => packages.models(engineId);
+  const runner = createRunner({ recorded, store, studio, llm, comfy, ltxModels, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame, trim, ltxInput, ltxSound });
   const pictureRunner = createRunner({ recorded, store: pictures, studio, signal: shutdown.signal, studioBlocked, named: entryNamed });
   const library = {
     characters: createEntryStore(config.dataDir, 'characters', characterSchema),
@@ -100,8 +116,8 @@ function start() {
     stats.invalidate();
     void sweep();
   };
-  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmServices: services, comfy, media: { dir: mediaDir, run: media }, thumbs, stats });
-  return { config, app, runners: [runner, pictureRunner], sweep };
+  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmServices: services, comfy, media: { dir: mediaDir, run: media }, thumbs, stats, packages: { packages, tokens } });
+  return { config, app, runners: [runner, pictureRunner], sweep, packages };
 }
 
 let started: ReturnType<typeof start>;
@@ -111,7 +127,11 @@ try {
   console.error(`[server] cannot start: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(EX_CONFIG);
 }
-const { config, app, runners, sweep } = started;
+const { config, app, runners, sweep, packages } = started;
+
+// Before any request: LTX-2.5's ComfyUI does not start without the extra model paths file this writes, and an install
+// waits for it.
+packages.prepare().catch((error: unknown) => console.error('[packages] preparing the models folder failed:', error));
 
 // requestTimeout 0: uploads up to 512 MB over Tailscale can outlast Node's 300 s default.
 const server = serve(

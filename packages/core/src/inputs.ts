@@ -2,10 +2,14 @@ import type { Asset } from './assets';
 import type { Flow, FlowNode, Generation } from './flow';
 import { picturesOf } from './library';
 import { nodeType, type PortType } from './nodes';
+import { trimMedia } from './trim';
 
-// The types a node gives: an Upload node its file's (none without one), any other its type's outputs.
+// The types a node gives: an Upload node its file's (none without one), a Trim node what it cuts (either while it is
+// connected to nothing), any other its type's outputs.
 export function outputTypes(node: FlowNode): readonly PortType[] {
-  return node.type === 'upload' ? (node.asset === undefined ? [] : [node.asset.type]) : nodeType(node.type).outputs;
+  if (node.type === 'upload') return node.asset === undefined ? [] : [node.asset.type];
+  const media = node.type === 'trim' ? trimMedia(node.params) : undefined;
+  return media === undefined ? nodeType(node.type).outputs : [media];
 }
 
 // The type a node gives first (its handle's colour), or null for an Upload node with no file yet.

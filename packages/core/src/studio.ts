@@ -177,8 +177,8 @@ export type Capabilities = z.infer<typeof capabilitiesSchema>;
 // `POST /api/voice/takes` and `POST /api/music/takes`, with the params and the title as the body (app/voice.py and
 // app/music.py render()); Studio queues them as jobs of that kind. `llm`: the configured LLM provider, `ltx`: a video
 // engine of ours (engines.ts), not Studio. `frame`: a still taken from a clip (frame.ts), by Studio's `POST /api/frame`
-// (no job) or by our own ffmpeg.
-export const requestTargets = ['voice', 'music', 'llm', 'ltx', 'frame'] as const;
+// (no job) or by our own ffmpeg. `trim`: a part of a clip or a sound (trim.ts), cut by our own ffmpeg.
+export const requestTargets = ['voice', 'music', 'llm', 'ltx', 'frame', 'trim'] as const;
 
 // A request as we send it and record it. `mix`: a Composition's sound, made by our server after Studio's export
 // (never sent to Studio).
@@ -254,6 +254,23 @@ export const studioDiscoverSchema = z.looseObject({
     .transform((items) => items.flatMap((item) => studioNeedSchema.safeParse(item).data ?? [])),
 });
 export type StudioDiscover = z.infer<typeof studioDiscoverSchema>;
+
+// `GET /api/discover/install` (app/installs.py public()): the one install Studio runs at a time, `{ need: null, state:
+// "idle" }` before any. `state`: "running", "done", "failed" or "gated" (a Hugging Face licence to accept, at
+// `gate.page`). `lines`: the installer's last 80 lines of output; `started`, `finished`: Unix seconds.
+export const studioInstallSchema = z.looseObject({
+  need: z.string().nullable().catch(null),
+  state: z.string(),
+  label: z.string().optional().catch(undefined),
+  shown: z.string().nullish().catch(null),
+  lines: z.array(z.string()).catch([]),
+  started: z.number().optional().catch(undefined),
+  finished: z.number().optional().catch(undefined),
+  size_gb: z.number().nullish().catch(null),
+  reason: z.string().nullish().catch(null),
+  gate: z.looseObject({ page: z.string().nullish().catch(null), repo: z.string().nullish().catch(null) }).nullish().catch(null),
+});
+export type StudioInstall = z.infer<typeof studioInstallSchema>;
 
 // `GET /api/sound/state` (app/sound.py): sound effects (`sfx`) and foley, each ready or why not, with its licence.
 export const studioSoundStateSchema = z.looseObject({

@@ -1,5 +1,5 @@
 import type { Generation, MediaAsset } from '@spark-flow/core';
-import { Check, CircleAlert, CircleSlash, Download, Ellipsis, Pause, Play, Trash2 } from 'lucide-react';
+import { Check, CircleAlert, CircleSlash, Download, Ellipsis, Pause, Play, Scissors, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { fileUrl } from '../api/studio';
 import { release } from '../audio/player';
@@ -17,11 +17,12 @@ const clock = (seconds: number) => {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 };
 
-type Props = { take: Generation; number: number; output: boolean; onChoose: () => void; onDelete: () => void };
+// `onTrim`: a Trim node cutting this take, which becomes the node's output (what a Trim node is fed).
+type Props = { take: Generation; number: number; output: boolean; onChoose: () => void; onDelete: () => void; onTrim: () => void };
 
 // One take of an audio node: play, time, waveform, download and more; the node's output is marked. A failed or
 // cancelled take says so instead.
-export function Take({ take, number, output, onChoose, onDelete }: Props) {
+export function Take({ take, number, output, onChoose, onDelete, onTrim }: Props) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -41,6 +42,11 @@ export function Take({ take, number, output, onChoose, onDelete }: Props) {
         {asset && (
           <MenuItem icon={<Check />} disabled={output} onSelect={onChoose}>
             Use as output
+          </MenuItem>
+        )}
+        {asset && (
+          <MenuItem icon={<Scissors />} onSelect={onTrim}>
+            Trim
           </MenuItem>
         )}
         {asset && (

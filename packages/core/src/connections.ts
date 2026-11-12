@@ -2,6 +2,7 @@ import type { Edge, Flow, FlowNode } from './flow';
 import { nodeOutput, outputTypes } from './inputs';
 import { inputPort, type PortDef } from './nodes';
 import type { Capabilities } from './studio';
+import { trimMedia } from './trim';
 
 export type Check = { ok: true } | { ok: false; reason: string };
 
@@ -30,6 +31,15 @@ export function canConnect(flow: Flow, edge: Edge, caps?: Capabilities): Check {
   const types = outputTypes(from);
   if (!types.includes(port.type)) {
     return { ok: false, reason: `${port.id} takes ${port.type}, ${from.name} gives ${types.join(' and ') || 'nothing yet'}` };
+  }
+  // A Trim node cuts one clip or one sound, and gives what it cuts: it takes another type only while it feeds nothing.
+  if (to.type === 'trim') {
+    const other = flow.edges.find((one) => one.to.node === to.id && one.to.port !== port.id);
+    if (other !== undefined) return { ok: false, reason: `${to.name} trims one video or one sound: disconnect its ${other.to.port} first` };
+    const media = trimMedia(to.params);
+    if (media !== undefined && media !== port.type && flow.edges.some((one) => one.from.node === to.id)) {
+      return { ok: false, reason: `${to.name} gives ${media} to the nodes it feeds: disconnect them first` };
+    }
   }
   const taken = flow.edges.filter((other) => other.to.node === to.id && other.to.port === port.id);
   if (taken.some((other) => other.from.node === from.id)) return { ok: false, reason: 'Already connected' };

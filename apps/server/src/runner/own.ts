@@ -6,7 +6,7 @@ import { studioDownload } from '../download';
 import type { StudioClient } from '../studio-client';
 import type { InputReader } from './ltx';
 
-// Our own files (a mixed Composition, an engine's clip, a still taken from either) among what the edges give: Studio cannot read them where they are.
+// Our own files (a mixed Composition, an engine's clip, a still taken from either, a part cut from a clip or a sound) among what the edges give: Studio cannot read them where they are.
 export const ownPaths = (edges: readonly ResolvedEdge[]): string[] => [
   ...new Set(edges.flatMap((edge) => edge.assets).flatMap((asset) => (asset.type !== 'text' && ownMediaName(asset.path) !== null ? [asset.path] : []))),
 ];
@@ -53,7 +53,7 @@ export function ownFile(file: StudioClient['file'], mediaDir: string): StudioCli
     const name = ownMediaName(path);
     if (name === null) return file(path);
     const data = await readFile(join(mediaDir, name));
-    return { type: name.endsWith('.png') ? 'image/png' : 'video/mp4', data: new Uint8Array(data).buffer };
+    return { type: name.endsWith('.png') ? 'image/png' : name.endsWith('.wav') ? 'audio/wav' : 'video/mp4', data: new Uint8Array(data).buffer };
   };
 }
 

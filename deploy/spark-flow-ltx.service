@@ -1,6 +1,8 @@
 # LTX-2.5 in its own ComfyUI, for Spark Flow's Video node. Install as /etc/systemd/system/spark-flow-ltx.service; not
 # enabled: Spark Flow starts and stops it from the UI (sudo rule in spark-flow-ltx.sudoers), as it does not fit in
-# memory beside Studio's models or the LLM.
+# memory beside Studio's models or the LLM. It finds the uncensored build through its own extra_model_paths.yaml
+# (/opt/ai/comfyui-ltx25), and the model packages Spark Flow installs through the one Spark Flow writes at each start
+# in its data folder (apps/server/src/packages).
 [Unit]
 Description=Spark Flow LTX-2.5 ComfyUI (127.0.0.1:8188)
 After=network-online.target
@@ -10,7 +12,7 @@ Type=simple
 User=ascentgx10
 Group=ascentgx10
 WorkingDirectory=/opt/ai/comfyui-ltx25
-ExecStart=/opt/ai/comfyui-ltx25/.venv/bin/python /opt/ai/comfyui-ltx25/main.py --listen 127.0.0.1 --port 8188 --disable-auto-launch --input-directory /srv/ai/spark-flow/ltx/input --output-directory /srv/ai/spark-flow/ltx/output --temp-directory /srv/ai/spark-flow/ltx/temp --user-directory /srv/ai/spark-flow/ltx/user
+ExecStart=/opt/ai/comfyui-ltx25/.venv/bin/python /opt/ai/comfyui-ltx25/main.py --listen 127.0.0.1 --port 8188 --disable-auto-launch --input-directory /srv/ai/spark-flow/ltx/input --output-directory /srv/ai/spark-flow/ltx/output --temp-directory /srv/ai/spark-flow/ltx/temp --user-directory /srv/ai/spark-flow/ltx/user --extra-model-paths-config /srv/ai/spark-flow/data/models/extra_model_paths.yaml
 Restart=no
 TimeoutStopSec=60
 # Under memory pressure the kernel kills this first, not Studio, the LLM or the desktop.

@@ -116,6 +116,13 @@ describe('LTX-2.5 request', () => {
 });
 
 describe('LTX-2.5 workflow', () => {
+  it("loads the uncensored build unless it is given the active package's files", () => {
+    expect(ltxWorkflow(params, 'p')['1']?.inputs['unet_name']).toBe('ltx25_uncensored_v1.1-fp8_scaled.safetensors');
+    const models = { unet_name: 'c/diffusion_models/d.gguf', clip_name: 'c/text_encoders/t.safetensors', video_vae_name: 'c/vae/v.safetensors', audio_vae_name: 'c/vae/a.safetensors' };
+    expect(ltxWorkflow(params, 'p', {}, models)['1']?.inputs).toEqual(models);
+    expect(ltxWorkflow({ ...params, first: 'uploads/a.png' }, 'p', { 'uploads/a.png': 'a.png' }, models)['1']?.inputs).toEqual(models);
+  });
+
   it("is the community API graph with the run's values in place", () => {
     const graph = ltxWorkflow(params, 'video/spark-flow');
     expect(Object.keys(graph)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);

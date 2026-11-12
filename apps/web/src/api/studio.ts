@@ -67,12 +67,13 @@ export function useDiscover(): StudioDiscover | undefined {
 }
 
 // A running job as Studio shows it: progress and live preview. Polled while `jobId` is set.
-// An LLM, engine or frame run has no Studio job (its id starts with `llm-`, `ltx-` or `frame-`): nothing is polled for it.
+// An LLM, engine, frame or trim run has no Studio job (its id starts with `llm-`, `ltx-`, `frame-` or `trim-`): nothing is
+// polled for it.
 export function useJob(jobId: string | undefined): StudioJobView | undefined {
   return useQuery({
     queryKey: ['studio', 'job', jobId],
     queryFn: async () => studioJobViewSchema.parse(await get(`/api/jobs/${encodeURIComponent(jobId ?? '')}`)),
-    enabled: jobId !== undefined && !/^(llm|ltx|frame)-/.test(jobId),
+    enabled: jobId !== undefined && !/^(llm|ltx|frame|trim)-/.test(jobId),
     refetchInterval: 1500,
     retry: false,
   }).data;

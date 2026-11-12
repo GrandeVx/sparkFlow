@@ -40,6 +40,8 @@ export function runView(
   }
   // A still being taken: Studio answers at once, our own ffmpeg in a moment.
   if (node.pendingJob?.request.target === 'frame') return { state: 'running', stage: 'taking the frame', at: 0, of: 0, preview: null };
+  // A part being cut by our own ffmpeg.
+  if (node.pendingJob?.request.target === 'trim') return { state: 'running', stage: 'trimming', at: 0, of: 0, preview: null };
   // Studio's export is done; our server mixes its sound.
   if (node.pendingJob?.mixing !== undefined) return { state: 'running', stage: 'mixing the audio', at: 0, of: 0, preview: null };
   const listed = jobs.find((one) => one.id === id);

@@ -37,6 +37,16 @@ describe('canvas store', () => {
     expect(canvas().edges).toEqual([]);
   });
 
+  it('adds a Trim node beside a sound, cutting all of it, and gives a Trim node the type of what it is connected to', () => {
+    canvas().load(flowSchema.parse(flow([node('s', 'tts'), node('t', 'trim'), node('u', 'upscale')])));
+    const id = canvas().addTrim('s', 'audio');
+    expect(nodeOf(id)).toMatchObject({ type: 'trim', data: { name: 'Trim', params: { media: 'audio', from: 'start', to: 'end' }, generations: [] } });
+    expect(canvas().edges).toMatchObject([{ source: 's', target: id, targetHandle: 'audio', data: { type: 'audio' } }]);
+    canvas().addEdge({ source: 't', target: 'u', port: 'video', type: 'video' });
+    expect(nodeOf('t')?.data.params).toEqual({ media: 'video' });
+    expect(nodeOf('u')?.data.params).toEqual({});
+  });
+
   it('undoes graph changes only, keeping what was typed since', () => {
     canvas().checkpoint();
     canvas().onNodesChange([{ type: 'position', id: 't', position: { x: 300, y: 40 } }]);

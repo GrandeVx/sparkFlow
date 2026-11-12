@@ -22,7 +22,7 @@ export const runTimingSchema = z.object({
 export type RunTiming = z.infer<typeof runTimingSchema>;
 
 // What a run made, as far as its time depends on it. `kind`: Studio's job kind or ours (video, scout, edit, upscale,
-// voice, music, export, llm, frame). `engine`: what ran it (a Studio quality such as fh8, an image model, an upscale
+// voice, music, export, llm, frame, trim). `engine`: what ran it (a Studio quality such as fh8, an image model, an upscale
 // method, an LTX engine, a music engine, an LLM provider). `input`: an upscale's clip, when it is known.
 const positive = z.number().positive();
 const count = z.number().int().min(0);
@@ -90,6 +90,7 @@ export function runFacts(request: StudioRequest, context: FactsContext = {}): Ru
   }
   if (target === 'llm') return defined({ kind: 'llm', engine: text(params, 'provider') ?? 'llm', model: text(params, 'model'), references: listed(params, 'images') || undefined });
   if (target === 'frame') return { kind: 'frame', engine: 'frame' };
+  if (target === 'trim') return { kind: 'trim', engine: 'trim' };
   if (target === 'voice') return defined({ kind: 'voice', engine: 'voice', references: text(params, 'ref_audio') === undefined ? undefined : 1 });
   if (target === 'music') return defined({ kind: 'music', engine: text(params, 'engine') ?? 'music', seconds: num(params, 'seconds') });
   if (kind === 'video') {

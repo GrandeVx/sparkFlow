@@ -122,14 +122,15 @@ export function ltxSoundArgs(files: { video: string; audio: string; output: stri
 // The node of ltxWorkflow whose output is the clip.
 export const ltxOutputNode = '10';
 
-const loader: ComfyWorkflow[string] = {
-  class_type: 'LTXV25ModelsLoader',
-  inputs: {
-    unet_name: 'ltx25_uncensored_v1.1-fp8_scaled.safetensors',
-    clip_name: 'gemma4_12b_ltx25_uncensored-int8.safetensors',
-    video_vae_name: 'ltx25_uncensored_video_vae.safetensors',
-    audio_vae_name: 'ltx25_uncensored_audio_vae.safetensors',
-  },
+// The files LTXV25ModelsLoader loads, by their names in ComfyUI's model folders: the DiT (a safetensors or a GGUF), the
+// Gemma text encoder with its projection, and the two VAEs. Which ones come from the engine's active package.
+export type LtxModels = { unet_name: string; clip_name: string; video_vae_name: string; audio_vae_name: string };
+// The uncensored v1.1 build installed by hand on the Spark, found through ComfyUI's own extra_model_paths.yaml.
+export const ltxUncensoredModels: LtxModels = {
+  unet_name: 'ltx25_uncensored_v1.1-fp8_scaled.safetensors',
+  clip_name: 'gemma4_12b_ltx25_uncensored-int8.safetensors',
+  video_vae_name: 'ltx25_uncensored_video_vae.safetensors',
+  audio_vae_name: 'ltx25_uncensored_audio_vae.safetensors',
 };
 const sampler = (params: LtxParams, model: Link, positive: Link, negative: Link, latent: Link): ComfyWorkflow[string] => ({
   class_type: 'KSampler',
@@ -145,7 +146,7 @@ const decoded = (latent: Link, prefix: string): ComfyWorkflow => ({
 
 // LTX-2.5's text-to-video-with-sound graph in ComfyUI's API format, as the community workflow on the Spark has it
 // (/opt/ai/ltx25-lab/LTX25-community-api.json), with the run's prompt, size, length, steps, CFG and seed. The clip is
-// saved under `prefix` in ComfyUI's output folder.
+// saved under `prefix` in ComfyUI's output folder; `models` are the loader's files.
 //
 // With inputs, `names` gives the file each input's path has in ComfyUI's input folder, and the prompt, size and
 // latent come from the pack's LTXV25VidToVideo (custom_nodes/ComfyUI-GGUF-Loader/nodes/ltx25.py), its one node that
@@ -155,8 +156,9 @@ const decoded = (latent: Link, prefix: string): ComfyWorkflow => ({
 // ours. The first frame is held fully (1.0, as the community i2v workflow ltx25_i2v_simple.json does in one pass),
 // after the pack's H.264 round-trip (img_compression 18). A last frame is core LTXVAddGuide's keyframe at the end of
 // the video half (it takes no AV latent), cut off again by the pack's LTXV25CropVideoGuide before the decode.
-export function ltxWorkflow(params: LtxParams, prefix: string, names: Readonly<Record<string, string>> = {}): ComfyWorkflow {
+export function ltxWorkflow(params: LtxParams, prefix: string, names: Readonly<Record<string, string>> = {}, models: LtxModels = ltxUncensoredModels): ComfyWorkflow {
   const { prompt, negative, width, height, frames, first, last, audio } = params;
+  const loader: ComfyWorkflow[string] = { class_type: 'LTXV25ModelsLoader', inputs: { ...models } };
   if (first === undefined && last === undefined && audio === undefined) {
     return {
       '1': loader,

@@ -146,7 +146,7 @@ describe('modelGroups', () => {
   const brief = (id: string) => group(id).map(({ label, status, detail, install }) => ({ label, status, detail, install }));
 
   it('groups by what each model makes, in a fixed order, leaving empty groups out', () => {
-    expect(groups.map((one) => one.label)).toEqual(['Image', 'Video', 'Speech', 'Music', 'Sound effects', 'LLM', 'Other']);
+    expect(groups.map((one) => one.label)).toEqual(['Image', 'Video', 'Speech', 'Music', 'Sound effects', 'Upscale', 'LLM', 'Other']);
   });
 
   it("gives a missing model its engine's distinct commands and sources, and nothing to install for an installed one", () => {
@@ -185,6 +185,32 @@ describe('modelGroups', () => {
       licence: 'Stable Audio Open 1.0 · Stability AI Community License',
       install: { commands: ['bash oneshot-setup-spark.sh --sound'], notes: [], sources: [] },
     });
+  });
+
+  it('installs in one click a missing required part Studio has an installer for, and nothing for one installed or to link', () => {
+    // FLUX3-K's own file first, with the command Studio shows.
+    expect(group('image')[1]?.need).toEqual({ id: 'flux3k-fast', command: oneshot });
+    // FastH3 is there but its VAE (required) is not: that is what is installed.
+    expect(group('video')[0]?.need).toEqual({ id: 'h3-video-vae', command: oneshot });
+    expect(group('video')[1]?.need).toBeUndefined();
+    expect(group('image')[0]?.need).toBeUndefined();
+    // Downloaded on first use, or through the LoRA hub: nothing Studio's installer runs.
+    expect(group('other').map((one) => one.need)).toEqual([undefined, undefined, undefined]);
+    expect(group('video')[0]?.files?.map(({ id, present, optional }) => [id, present, optional])).toEqual([
+      ['fasth3', true, false],
+      ['h3-video-vae', false, false],
+      ['fasth3-int8', false, true],
+    ]);
+  });
+
+  it("lists Studio's upscale methods, ready or why not", () => {
+    expect(brief('upscale').map(({ label, status }) => [label, status])).toEqual([
+      ['ReCaVSR', 'installed'],
+      ['H3 Upscaler', 'installed'],
+    ]);
+    const without = capabilitiesSchema.parse({ ...caps, actions: { upscale: { ...caps.actions?.upscale, recavsr_ready: false, recavsr_why: 'Run `bash spark/setup-recavsr.sh` first' } } });
+    const recavsr = modelGroups({ caps: without, discover: live }).find((one) => one.id === 'upscale')?.models[0];
+    expect(recavsr).toMatchObject({ status: 'missing', detail: 'Run `bash spark/setup-recavsr.sh` first', install: { commands: ['bash spark/setup-recavsr.sh'] } });
   });
 
   it('lists LLMs as running or not, and engines without a model by their parts, with notes kept apart from commands', () => {

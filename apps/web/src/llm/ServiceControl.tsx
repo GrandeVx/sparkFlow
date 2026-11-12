@@ -9,7 +9,7 @@ import { serviceBadge, serviceLine } from './serviceText';
 type Asking = { kind: 'start' | 'stop' | 'force'; title?: string; detail?: string };
 
 // The time, every second while `ticking`.
-function useNow(ticking: boolean): number {
+export function useNow(ticking: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!ticking) return;
@@ -127,9 +127,10 @@ export function ServiceStrip({ label, service, control }: { label: string; servi
   );
 }
 
-// The Models page's state and control of an LLM the server starts: the badge, Start or Stop, and why it failed.
-export function ServiceBadge({ provider, service }: { provider: LlmProviderView; service: LlmService }) {
-  const control = useServiceControl(provider);
+// The Models page's state and control of an LLM the server starts (or a video engine, `engine`): the badge, Start or
+// Stop, and why it failed.
+export function ServiceBadge({ provider, service, engine = false }: { provider: Pick<LlmProviderView, 'id' | 'label'>; service: LlmService; engine?: boolean }) {
+  const control = useServiceControl(provider, engine);
   const now = useNow(service.state === 'starting');
   const { action } = serviceLine(provider.label, service, now);
   const on = service.state === 'running' || service.state === 'starting';

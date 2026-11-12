@@ -151,6 +151,22 @@ describe('forwarding', () => {
     expect(calls[0]?.redirect).toBe('manual');
   });
 
+  it("forwards a model install as Studio's local check needs it: JSON, the body, and no Origin or Sec-Fetch-Site", async () => {
+    const { app, calls } = setup();
+    const browser = { host: 'localhost:7880', origin: 'http://localhost:7880', 'sec-fetch-site': 'same-origin' };
+    const res = await app.request('/api/discover/install', { ...post(browser), body: '{"need":"flux3k-fast"}' });
+    expect(res.status).toBe(200);
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.url).toBe(`${studioUrl}/api/discover/install`);
+    expect(calls[0]?.headers.get('content-type')).toBe('application/json');
+    expect(calls[0]?.headers.get('origin')).toBeNull();
+    expect(calls[0]?.headers.get('sec-fetch-site')).toBeNull();
+    expect(await calls[0]?.text()).toBe('{"need":"flux3k-fast"}');
+    expect((await app.request('/api/discover/install')).status).toBe(200);
+    expect((await app.request('/api/discover/install/cancel', post({}))).status).toBe(200);
+    expect(calls.map((one) => `${one.method} ${new URL(one.url).pathname}`).slice(1)).toEqual(['GET /api/discover/install', 'POST /api/discover/install/cancel']);
+  });
+
   it('forwards Range and returns 206 with Content-Range untouched', async () => {
     const { app, calls } = setup(
       () => new Response('abc', { status: 206, headers: { 'content-range': 'bytes 0-2/100' } }),

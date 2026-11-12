@@ -113,7 +113,7 @@ export function studioClient(studioUrl: string, fetchFn: typeof fetch): StudioCl
       return capabilitiesSchema.parse({ state, edit, voice, music, actions, loras });
     },
     async submit({ target, kind, params }, title) {
-      if (target === 'llm' || target === 'ltx' || target === 'frame') throw new Error(`a ${target} request does not go to Studio's queue`);
+      if (target === 'llm' || target === 'ltx' || target === 'frame' || target === 'trim') throw new Error(`a ${target} request does not go to Studio's queue`);
       const res =
         target === undefined
           ? await post('/api/jobs', { kind, params, title }, submitTimeout)

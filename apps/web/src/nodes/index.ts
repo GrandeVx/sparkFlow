@@ -7,6 +7,7 @@ import { FrameNode } from './FrameNode';
 import { GenerateNode } from './GenerateNode';
 import { LlmNode } from './LlmNode';
 import { TextNode } from './TextNode';
+import { TrimNode } from './TrimNode';
 import { UploadNode } from './UploadNode';
 
 export const nodeComponents = {
@@ -17,6 +18,7 @@ export const nodeComponents = {
   llm: LlmNode,
   upscale: GenerateNode,
   frame: FrameNode,
+  trim: TrimNode,
   composition: CompositionNode,
   text: TextNode,
   upload: UploadNode,

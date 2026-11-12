@@ -86,6 +86,19 @@ curl -s http://gx10-spark:7880/app-api/engines             # [{"id":"ltx25",...,
 
 To leave LTX-2.5 out, remove the `video` entry from the services file and restart Spark Flow.
 
+### Model packages
+
+The Models page installs other LTX-2.5 builds (the official int8 one, gated: it needs a Hugging Face token of an
+account that accepted the licence; the community GGUF Q8 one) into `/srv/ai/spark-flow/data/models/<package>/`, and
+chooses the one the engine runs on (`models/active.json`; without it, the uncensored build above). The token is kept
+in `/srv/ai/spark-flow/data/hf-token` (mode 0600). The uncensored build stays where it is, root-owned: the page cannot
+delete it (`sudo rm -r /opt/ai/ltx25-lab/community/split` does, once another build is active).
+
+LTX-2.5's ComfyUI finds the packages through `/srv/ai/spark-flow/data/models/extra_model_paths.yaml`
+(`--extra-model-paths-config` in the unit, beside its own `extra_model_paths.yaml`). Spark Flow writes that file at
+each start, and ComfyUI does not start without it: after installing the updated unit, restart Spark Flow once before
+starting LTX-2.5.
+
 ## Update
 
 Before an update, keep the running copy:

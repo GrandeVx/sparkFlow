@@ -58,7 +58,7 @@ export function runsOf(flows: readonly Flow[], presets?: FactsContext['presets']
     seen.add(key);
     const facts = factsOf(generation);
     const timing = backfilledTiming(generation, offset, studioEnds);
-    if (facts.kind === 'frame' || timing.runMs === undefined) return [];
+    if (facts.kind === 'frame' || facts.kind === 'trim' || timing.runMs === undefined) return [];
     return [{ at: timing.finishedAt, facts, runMs: timing.runMs, cold: timing.cold, approximate: timing.approximate }];
   });
 }

@@ -1,4 +1,4 @@
-import { type Flow, type FrameAt, type NodeType, type PortType } from '@spark-flow/core';
+import { type Flow, type FrameAt, type NodeType, type PortType, type TrimMedia } from '@spark-flow/core';
 import { applyEdgeChanges, applyNodeChanges, type EdgeChange, type NodeChange, type XYPosition } from '@xyflow/react';
 import { create } from 'zustand';
 import { docKey, outputHandle, toCanvas, toFlow, type CanvasEdge, type CanvasNode, type FlowMeta, type NodeData } from '../flow/convert';
@@ -46,6 +46,9 @@ type CanvasState = {
   addEdge(edge: { source: string; target: string; port: string; type: PortType }): void;
   // A Frame node to the right of `source`, taking its clip's still at `at`, connected and selected, as one undo step.
   addFrame(source: string, at: FrameAt): string;
+  // A Trim node to the right of `source`, cutting the whole of its clip or sound, connected and selected, as one undo
+  // step; it does not run.
+  addTrim(source: string, media: TrimMedia): string;
   updateNode(id: string, patch: Partial<NodeData>): void;
   // `forget`: also drop them from undo history, for nodes whose runs the server deletes with them: undo would
   // bring back a node the server no longer has.
@@ -115,6 +118,13 @@ function restore(snapshot: Snapshot, current: readonly CanvasNode[]): Snapshot {
   return { nodes, edges: snapshot.edges };
 }
 
+// A Trim node gives what it is connected to (core's outputTypes): an edge of `type` into or out of one sets it.
+function withTrimMedia(nodes: CanvasNode[], ends: readonly string[], type: PortType): CanvasNode[] {
+  return nodes.map((node) =>
+    node.type === 'trim' && ends.includes(node.id) && node.data.params['media'] !== type ? { ...node, data: { ...node.data, params: { ...node.data.params, media: type } } } : node,
+  );
+}
+
 // `snapshot` without the nodes `gone` and their edges.
 function without(snapshot: Snapshot, gone: ReadonlySet<string>): Snapshot {
   return {
@@ -127,6 +137,31 @@ export const useCanvas = create<CanvasState>()((set, get) => {
   // Every graph edit goes through here: it records the graph before the edit and clears redo.
   const edit = (change: (state: CanvasState) => Partial<CanvasState>) =>
     set((state) => ({ ...change(state), past: [...state.past, graph(state)].slice(-HISTORY), future: [] }));
+
+  // A node of `type` with `params` to the right of `source`, fed by it into its port `port`, selected.
+  const beside = (source: string, type: NodeType, params: NodeData['params'], port: PortType) => {
+    const from = get().nodes.find((node) => node.id === source);
+    const id = newId();
+    const x = (from?.position.x ?? 0) + (from?.measured?.width ?? (from?.type ? nodeCatalog[from.type].width : 0)) + 120;
+    const node: CanvasNode = {
+      id,
+      type,
+      position: { x, y: from?.position.y ?? 0 },
+      selected: true,
+      data: { name: nodeCatalog[type].label, prompt: '', params, generations: [] },
+    };
+    const edge: CanvasEdge = {
+      id: newId(),
+      source,
+      sourceHandle: outputHandle(from?.type, port),
+      target: id,
+      targetHandle: port,
+      type: 'typed',
+      data: { type: port },
+    };
+    edit((state) => ({ nodes: [...state.nodes.map((one) => ({ ...one, selected: false })), node], edges: [...state.edges, edge] }));
+    return id;
+  };
 
   return {
     meta: null,
@@ -227,32 +262,11 @@ export const useCanvas = create<CanvasState>()((set, get) => {
         type: 'typed',
         data: { type },
       };
-      edit((state) => ({ edges: [...state.edges, edge] }));
+      edit((state) => ({ nodes: withTrimMedia(state.nodes, [source, target], type), edges: [...state.edges, edge] }));
     },
 
-    addFrame(source, at) {
-      const from = get().nodes.find((node) => node.id === source);
-      const id = newId();
-      const x = (from?.position.x ?? 0) + (from?.measured?.width ?? (from?.type ? nodeCatalog[from.type].width : 0)) + 120;
-      const node: CanvasNode = {
-        id,
-        type: 'frame',
-        position: { x, y: from?.position.y ?? 0 },
-        selected: true,
-        data: { name: nodeCatalog.frame.label, prompt: '', params: { at }, generations: [] },
-      };
-      const edge: CanvasEdge = {
-        id: newId(),
-        source,
-        sourceHandle: outputHandle(from?.type, 'video'),
-        target: id,
-        targetHandle: 'video',
-        type: 'typed',
-        data: { type: 'video' },
-      };
-      edit((state) => ({ nodes: [...state.nodes.map((one) => ({ ...one, selected: false })), node], edges: [...state.edges, edge] }));
-      return id;
-    },
+    addFrame: (source, at) => beside(source, 'frame', { at }, 'video'),
+    addTrim: (source, media) => beside(source, 'trim', { media, from: 'start', to: 'end' }, media),
 
     updateNode: (id, patch) =>
       set((state) => ({

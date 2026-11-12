@@ -74,6 +74,14 @@ describe('runner: a Video node on LTX-2.5', () => {
     expect(runner.runsOn('ltx25')).toBe(0);
   });
 
+  it("loads the engine's active model package", async () => {
+    const models = { unet_name: 'ltx25-community/diffusion_models/d.gguf', clip_name: 'c', video_vae_name: 'v', audio_vae_name: 'a' };
+    const asked: string[] = [];
+    await runnerOf({ ltxModels: async (engineId) => (asked.push(engineId), models) }).run(flowId, 'v');
+    expect(comfy.sent(await promptId())).toMatchObject({ '1': { class_type: 'LTXV25ModelsLoader', inputs: models } });
+    expect(asked).toEqual(['ltx25']);
+  });
+
   it('refuses inputs it cannot use and a stopped engine, and records nothing', async () => {
     await seed([pictureNode('p'), ltxNode({}, { looks: [{ id: 'r', strength: 1 }] })], [edge('p', 'v', 'refs')]);
     expect(await runnerOf().run(flowId, 'v')).toEqual({

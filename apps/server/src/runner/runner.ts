@@ -4,6 +4,7 @@ import {
   buildLlmRequest,
   buildLtxRequest,
   buildRequest,
+  buildTrimRequest,
   composeBody,
   givesOnly,
   inputsHash,
@@ -25,6 +26,7 @@ import {
   type Submitting,
   type VideoEngine,
   videoEngineOf,
+  type LtxModels,
 } from '@spark-flow/core';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
@@ -38,6 +40,7 @@ import { frameRuns, type FrameExtractor } from './frame';
 import { ltxJobId, ltxRuns, type InputReader } from './ltx';
 import type { Mixer, SoundRestorer } from './mix';
 import { ownPaths, withStudioPaths } from './own';
+import { trimRuns, type Trimmer } from './trim';
 import { ageMs, finished, generation, inFlight, knownStatuses, nodeIn, now, withNode, withRun } from './results';
 
 export type RunnerResult = {
@@ -96,6 +99,9 @@ type RunnerOptions = {
   // Gives a clip driven by an audio that audio as it was (mix.ts createSoundRestorer). Absent: the clip keeps its own,
   // and its generation says so.
   ltxSound?: SoundRestorer;
+  // The files an engine's run loads: its active model package's (packages/installer.ts). Absent, or undefined for the
+  // engine: the uncensored build's.
+  ltxModels?: (engineId: string) => Promise<LtxModels | undefined>;
   // What a flow is called in studioActivity's words: `The flow "Fox"` unless said otherwise (a library entry's).
   named?: (flow: Flow) => string;
   // Makes a Composition's sound once its export is done (mix.ts). Absent: such a run ends in an error. `discard`
@@ -106,6 +112,8 @@ type RunnerOptions = {
   toStudio?: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>;
   // Takes a Frame node's still (frame.ts). Absent: such a run ends in an error.
   frame?: FrameExtractor;
+  // Cuts a Trim node's part (trim.ts). Absent: such a run ends in an error.
+  trim?: Trimmer;
   // Called once a generation is written (the run statistics read them again).
   recorded?: () => void;
 };
@@ -137,11 +145,13 @@ export function createRunner({
   ltxSilentForMs,
   ltxInput = async () => Promise.reject(new Error('No input reader is configured on the server')),
   ltxSound = async () => Promise.reject(new Error('No audio tools are configured on the server')),
+  ltxModels,
   named = (flow) => `The flow "${flow.name}"`,
   mix,
   discard = async () => undefined,
   toStudio = async () => new Map(),
   frame,
+  trim,
   recorded = () => undefined,
 }: RunnerOptions): Runner {
   // Job ids and submit tokens being followed, so each is followed once.
@@ -324,7 +334,7 @@ export function createRunner({
   }
 
   // Runs on an engine of ours (runner/ltx.ts).
-  const ltx = comfy && ltxRuns({ comfy, input: ltxInput, restore: ltxSound, record, once, pollMs, maxPendingMs, lookupForMs: ltxLookupForMs, silentForMs: ltxSilentForMs, signal });
+  const ltx = comfy && ltxRuns({ comfy, input: ltxInput, restore: ltxSound, models: ltxModels, record, once, pollMs, maxPendingMs, lookupForMs: ltxLookupForMs, silentForMs: ltxSilentForMs, signal });
   const followLtx = (flowId: string, nodeId: string, pending: PendingJob) =>
     ltx === undefined
       ? void record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'error', [], 'No video engine is configured on the server'))
@@ -332,11 +342,14 @@ export function createRunner({
 
   // Stills taken from clips (frame.ts).
   const frames = frameRuns({ extract: frame, record, once, signal });
+  // Parts cut from clips and sounds (trim.ts).
+  const trims = trimRuns({ trim, record, once, signal });
 
   const resume = (flowId: string, nodeId: string, pending: PendingJob) => {
     if (pending.mixing !== undefined) once(pending.jobId, () => mixNow(flowId, nodeId, pending));
     else if (pending.request.target === 'llm') ask(flowId, nodeId, pending, true);
     else if (pending.request.target === 'frame') frames.follow(flowId, nodeId, pending);
+    else if (pending.request.target === 'trim') trims.follow(flowId, nodeId, pending);
     else if (pending.request.target === 'ltx') followLtx(flowId, nodeId, pending);
     else track(flowId, nodeId, pending);
   };
@@ -537,16 +550,16 @@ export function createRunner({
     }
   }
 
-  // A Frame node: no Studio job, and a clip with no generation yet is refused before anything is marked. Its run is
-  // recorded under an id of ours, as an LLM's is.
-  async function startFrame(flow: Flow, nodeId: string, chainId: string | undefined): Promise<RunnerResult> {
+  // A Frame or Trim node: no Studio job, and an input with no generation yet is refused before anything is marked.
+  // Its run is recorded under an id of ours, as an LLM's is.
+  async function startOwn(flow: Flow, nodeId: string, chainId: string | undefined, kind: 'frame' | 'trim'): Promise<RunnerResult> {
     const { node, inputs, problems } = runInputs(flow, nodeId);
     if (node === undefined) return fail(404, 'No such flow or node');
     if (problems.length > 0) return refusal(problems);
-    const built = buildFrameRequest(node, inputs);
+    const built = kind === 'frame' ? buildFrameRequest(node, inputs) : buildTrimRequest(node, inputs);
     if (!built.ok) return fail(400, built.errors.join('; '));
     const pending: PendingJob = {
-      jobId: `frame-${randomUUID()}`,
+      jobId: `${kind}-${randomUUID()}`,
       request: built.request,
       submittedAt: now(),
       inputsHash: inputsHash(flow, nodeId),
@@ -556,7 +569,7 @@ export function createRunner({
       withNode(current, nodeId, (one) => (claimable(current, one, chainId) ? { ...one, pendingJob: pending } : one)),
     );
     if (nodeIn(claimed, nodeId)?.pendingJob?.jobId !== pending.jobId) return busy(claimed, nodeId);
-    frames.follow(flow.id, nodeId, pending);
+    (kind === 'frame' ? frames : trims).follow(flow.id, nodeId, pending);
     return { status: 202, body: { job: pending.jobId } };
   }
 
@@ -568,7 +581,7 @@ export function createRunner({
     if (givesOnly(stored.type)) return fail(400, `A ${stored.type} node gives what it holds and does not run; "Run from here" runs what it feeds`);
     if (!claimable(flow, stored, chainId)) return busy(flow, nodeId);
     if (stored.type === 'llm') return startLlm(flow, nodeId, chainId);
-    if (stored.type === 'frame') return startFrame(flow, nodeId, chainId);
+    if (stored.type === 'frame' || stored.type === 'trim') return startOwn(flow, nodeId, chainId, stored.type);
     const engine = stored.type === 'video' ? videoEngineOf(stored.params, comfy?.engines) : undefined;
     if (engine !== undefined) return startLtx(flow, nodeId, chainId, engine);
     const caps = await studio.capabilities().catch((error: unknown) => {
@@ -656,8 +669,8 @@ export function createRunner({
       else asked.controller.abort();
       return { status: 202, body: { job: pending.jobId } };
     }
-    if (pending.request.target === 'frame') {
-      if (!frames.stop(pending.jobId)) await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'cancelled'));
+    if (pending.request.target === 'frame' || pending.request.target === 'trim') {
+      if (!(pending.request.target === 'frame' ? frames : trims).stop(pending.jobId)) await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'cancelled'));
       return { status: 202, body: { job: pending.jobId } };
     }
     if (pending.request.target === 'ltx') {
@@ -735,8 +748,8 @@ export function createRunner({
             asking.get(node.pendingJob.jobId)?.controller.abort();
             continue;
           }
-          if (node.pendingJob?.request.target === 'frame') {
-            frames.stop(node.pendingJob.jobId);
+          if (node.pendingJob?.request.target === 'frame' || node.pendingJob?.request.target === 'trim') {
+            (node.pendingJob.request.target === 'frame' ? frames : trims).stop(node.pendingJob.jobId);
             continue;
           }
           if (node.pendingJob?.mixing !== undefined) {
@@ -767,7 +780,7 @@ export function createRunner({
       for (const { id } of await store.list()) {
         const flow = await store.get(id);
         const studioRun = flow?.nodes.some(
-          (node) => node.submitting !== undefined || (node.pendingJob !== undefined && !['llm', 'ltx', 'frame'].includes(node.pendingJob.request.target ?? '') && node.pendingJob.mixing === undefined),
+          (node) => node.submitting !== undefined || (node.pendingJob !== undefined && !['llm', 'ltx', 'frame', 'trim'].includes(node.pendingJob.request.target ?? '') && node.pendingJob.mixing === undefined),
         );
         if (flow && (studioRun || (chains && flow.chain?.status === 'running'))) {
           return `${named(flow)} has ${studioRun ? 'a run in Studio' : 'a "Run from here" in progress'}`;

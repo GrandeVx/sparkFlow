@@ -1,6 +1,6 @@
 import type { LlmProviderView } from './llm';
 import type { NodeType } from './nodes';
-import { modelParam, nodeOptions, type Choice } from './options';
+import { modelParam, nodeOptions, upscaleMethods, type Choice } from './options';
 import type { Capabilities, StudioDiscover, StudioNeed, StudioSoundState } from './studio';
 
 export type CatalogueEntry = {
@@ -115,11 +115,17 @@ export type ModelInfo = {
   licence?: string;
   // How to install it, from what Studio shows for its missing parts; only for one that is not installed.
   install?: Install;
+  // The need Studio's one-click install takes (`POST /api/discover/install`), for one missing or partly installed
+  // whose missing part has an installer Studio runs (app/installs.py start()); `command`: what Studio shows it runs.
+  need?: { id: string; command?: string };
+  // Its files and the engine's, each there or not.
+  files?: ModelFile[];
 };
+export type ModelFile = { id: string; label: string; present: boolean; optional: boolean };
 // `commands`: the distinct shell commands; `notes`: what Studio shows that is not a command ("downloaded on first
 // use"); `sources`: the repositories the files come from.
 export type Install = { commands: string[]; notes: string[]; sources: string[] };
-export type ModelGroupId = 'image' | 'video' | 'speech' | 'music' | 'sfx' | 'llm' | 'other';
+export type ModelGroupId = 'image' | 'video' | 'speech' | 'music' | 'sfx' | 'upscale' | 'llm' | 'other';
 export type ModelGroup = { id: ModelGroupId; label: string; models: ModelInfo[] };
 export type CatalogueSources = {
   caps: Capabilities;
@@ -153,6 +159,7 @@ const groupLabels: Record<ModelGroupId, string> = {
   speech: 'Speech',
   music: 'Music',
   sfx: 'Sound effects',
+  upscale: 'Upscale',
   llm: 'LLM',
   other: 'Other',
 };
@@ -183,13 +190,28 @@ function installOf(parts: readonly StudioNeed[]): Install | undefined {
   return install.commands.length + install.notes.length > 0 ? install : undefined;
 }
 
-// Optional fields only when they have a value: the types are exact (exactOptionalPropertyTypes).
+// The need to install for these parts in one click: a missing required part Studio has an installer for, else a
+// missing optional one. Only for a model missing or partly installed (one on disk is linked or converted, not installed).
+function needOf(status: ModelStatus, parts: readonly StudioNeed[]): ModelInfo['need'] {
+  if (status !== 'missing' && status !== 'partial') return undefined;
+  const installable = parts.filter((one) => one.state === 'missing' && commandKinds.has(one.install?.how ?? ''));
+  const part = installable.find((one) => !one.optional) ?? installable[0];
+  if (part === undefined) return undefined;
+  return part.install?.shown ? { id: part.id, command: part.install.shown } : { id: part.id };
+}
+const filesOf = (parts: readonly StudioNeed[]): ModelFile[] | undefined =>
+  parts.length === 0 ? undefined : parts.map((one) => ({ id: one.id, label: one.label, present: one.state === 'expected', optional: one.optional === true }));
+
+// Optional fields only when they have a value: the types are exact (exactOptionalPropertyTypes). `parts`: the files
+// it needs, for its install need and its files.
 type Extra = Partial<Record<'note' | 'detail' | 'licence', string | null | undefined>> & {
   sizeGb?: number | null | undefined;
   install?: Install | undefined;
+  parts?: readonly StudioNeed[];
 };
-function info(base: Pick<ModelInfo, 'id' | 'label' | 'status'>, extra: Extra): ModelInfo {
-  const kept = Object.entries(extra).filter(
+function info(base: Pick<ModelInfo, 'id' | 'label' | 'status'>, { parts = [], ...extra }: Extra): ModelInfo {
+  const all = { ...extra, need: needOf(base.status, parts), files: filesOf(parts) };
+  const kept = Object.entries(all).filter(
     ([key, value]) => value != null && value !== '' && (key !== 'install' || base.status !== 'installed'),
   );
   return { ...base, ...Object.fromEntries(kept) };
@@ -216,6 +238,7 @@ function fromModelNeed(need: StudioNeed & { model: string }, engineNeeds: readon
       sizeGb: need.install?.size_gb,
       licence,
       install: installOf(partsOf(need, engineNeeds)),
+      parts: partsOf(need, engineNeeds),
     },
   );
 }
@@ -234,6 +257,7 @@ function fromEngine(engine: string, needs: readonly StudioNeed[]): ModelInfo {
       note: needs.length > 1 ? `${present} of ${needs.length} parts installed` : undefined,
       sizeGb: sizes.length > 0 ? sizes.reduce((sum, one) => sum + one, 0) : undefined,
       install: installOf(needs),
+      parts: needs,
     },
   );
 }
@@ -260,6 +284,7 @@ export function modelGroups({ caps, discover, sound, providers }: CatalogueSourc
         detail: filed ? 'Its files are there, but Studio does not offer it' : undefined,
         sizeGb: entry.sizeGb,
         install: installOf(partsOf(need, need ? engineNeeds(need) : [])),
+        parts: partsOf(need, need ? engineNeeds(need) : []),
       },
     );
   });
@@ -289,6 +314,7 @@ export function modelGroups({ caps, discover, sound, providers }: CatalogueSourc
           sizeGb: need?.install?.size_gb,
           licence: engine.licence,
           install: installOf(partsOf(need, need ? engineNeeds(need) : [])),
+          parts: partsOf(need, need ? engineNeeds(need) : []),
         },
       ),
     };
@@ -297,7 +323,8 @@ export function modelGroups({ caps, discover, sound, providers }: CatalogueSourc
   const unmatched = models('music').filter((need) => !matched.has(need));
   const music = [...songs.map((one) => one.model), ...unmatched.map((need) => fromModelNeed(need, engineNeeds(need)))];
 
-  const soundNames: Record<string, string> = { sfx: 'Sound effects', foley: 'Foley' };
+  // The models behind Studio's two kinds of sound (app/sound.py): their names, as their licences give them.
+  const soundNames: Record<string, string> = { sfx: 'Stable Audio Open', foley: 'MMAudio' };
   const sfx = Object.entries(sound?.kinds ?? {}).map(([id, kind]) =>
     info(
       { id, label: soundNames[id] ?? id, status: kind.ready ? 'installed' : 'missing' },
@@ -308,6 +335,16 @@ export function modelGroups({ caps, discover, sound, providers }: CatalogueSourc
       },
     ),
   );
+
+  // Studio's upscale methods (`/api/actions`), ready or why not.
+  const upscale = caps.actions == null
+    ? []
+    : upscaleMethods(caps).map((method) =>
+        info(
+          { id: method.id, label: method.label, status: method.ready ? 'installed' : 'missing' },
+          { note: method.note, detail: method.ready ? undefined : method.why, install: method.ready ? undefined : installFromWhy(method.why) },
+        ),
+      );
 
   const llm = (providers ?? []).map((one) =>
     info({ id: one.id, label: one.label, status: one.reachable ? 'running' : 'stopped' }, { note: one.model }),
@@ -328,6 +365,7 @@ export function modelGroups({ caps, discover, sound, providers }: CatalogueSourc
     ['speech', [...speech, ...lone('speech')]],
     ['music', music],
     ['sfx', sfx],
+    ['upscale', upscale],
     ['llm', llm],
     ['other', lone('other')],
   ];

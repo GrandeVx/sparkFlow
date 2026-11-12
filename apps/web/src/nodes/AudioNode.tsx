@@ -65,6 +65,10 @@ export function AudioNode({ id, type, data, selected }: NodeProps<CanvasNode>) {
                   output={take.id === output}
                   onChoose={() => viewGeneration(id, take)}
                   onDelete={() => deleteGenerationOf(id, take.id)}
+                  onTrim={() => {
+                    viewGeneration(id, take);
+                    useCanvas.getState().addTrim(id, 'audio');
+                  }}
                 />
               ))}
             </ul>

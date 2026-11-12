@@ -15,6 +15,9 @@ import type { Workshop } from './library/workshop';
 import type { LlmClient } from './llm/client';
 import { llmRoutes } from './llm/routes';
 import { memoryRelease } from './memory';
+import type { Packages } from './packages/installer';
+import { packageRoutes, tokenRoutes } from './packages/routes';
+import type { TokenStore } from './packages/token';
 import { studioProxy } from './proxy';
 import type { Runner } from './runner/runner';
 import type { Services } from './services/service';
@@ -45,9 +48,12 @@ type AppOptions = {
   thumbs?: Thumbs;
   // How long runs took, at /app-api/stats.
   stats?: RunStats;
+  // The engines' model packages, at /app-api/packages, and the Hugging Face token they download with, at
+  // /app-api/hf-token.
+  packages?: { packages: Packages; tokens: TokenStore };
 };
 
-export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, webDir, media, thumbs, stats }: AppOptions): Hono {
+export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, webDir, media, thumbs, stats, packages }: AppOptions): Hono {
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
@@ -66,6 +72,10 @@ export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flo
 
   if (thumbs !== undefined) app.get('/app-api/thumbs', thumbRoute(thumbs));
   if (stats !== undefined) app.get('/app-api/stats', statsRoute(stats));
+  if (packages !== undefined) {
+    app.route('/app-api/packages', packageRoutes(packages.packages));
+    app.route('/app-api/hf-token', tokenRoutes(packages.tokens));
+  }
 
   const forward = studioProxy(studioUrl, fetchFn);
   for (const route of studioRoutes) {

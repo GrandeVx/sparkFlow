@@ -1,4 +1,4 @@
-import { ltxOutputNode, ltxParamsSchema, ltxWorkflow, timingOf, uploadSuffixes, type Generation, type LtxParams, type PendingJob, type VideoEngine } from '@spark-flow/core';
+import { ltxOutputNode, ltxParamsSchema, ltxWorkflow, timingOf, uploadSuffixes, type Generation, type LtxModels, type LtxParams, type PendingJob, type VideoEngine } from '@spark-flow/core';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { comfySubmitTimeout, endedRun, runTimes, type ComfyClient } from '../engines/comfy';
@@ -39,6 +39,8 @@ type Options = {
   input: InputReader;
   // Gives a clip the original audio that drove it in place of LTX's own (mix.ts createSoundRestorer).
   restore: SoundRestorer;
+  // The files the engine's run loads (its active model package); undefined: the workflow's own.
+  models?: ((engineId: string) => Promise<LtxModels | undefined>) | undefined;
   // Records the generation that ended `pending`, retrying until the write succeeds.
   record(flowId: string, nodeId: string, pending: PendingJob, ended: Generation): Promise<void>;
   // Runs a task once per key in the background.
@@ -57,7 +59,7 @@ type Followed = { engine: VideoEngine; flowId: string; nodeId: string; pending: 
 
 // Polls the engine's queue and history until the run ends, then downloads its clip into our media folder. A run the
 // engine no longer knows (stopped or restarted) is an error; one we cancelled is cancelled however it ends.
-export function ltxRuns({ comfy, input, restore, record, once, pollMs, maxPendingMs, lookupForMs = comfySubmitTimeout + 30_000, silentForMs = 3 * 60_000, signal }: Options): LtxRuns {
+export function ltxRuns({ comfy, input, restore, models, record, once, pollMs, maxPendingMs, lookupForMs = comfySubmitTimeout + 30_000, silentForMs = 3 * 60_000, signal }: Options): LtxRuns {
   // The runs being followed, by job id.
   const followed = new Map<string, Followed>();
   // Runs about to be sent, by a key of their own, with their engine's id.
@@ -170,8 +172,8 @@ export function ltxRuns({ comfy, input, restore, record, once, pollMs, maxPendin
       }
     },
 
-    submit: (engine, pending, names) =>
-      comfy.submit(engine, ltxWorkflow(ltxParamsSchema.parse(pending.request.params), 'video/spark-flow', names), promptIdOf(pending.jobId)),
+    submit: async (engine, pending, names) =>
+      comfy.submit(engine, ltxWorkflow(ltxParamsSchema.parse(pending.request.params), 'video/spark-flow', names, await models?.(engine.id)), promptIdOf(pending.jobId)),
 
     follow(flowId, nodeId, pending) {
       once(pending.jobId, async () => {

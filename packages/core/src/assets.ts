@@ -13,8 +13,9 @@ export const assetPathSchema = z
 // `/app-api/media/<name>`: its path is `@media/<name>`, which no path of Studio's starts with. Studio never gets one: the
 // runner uploads the file to Studio first and sends the path Studio gives (apps/server runner/media.ts).
 const ownPrefix = '@media/';
-// A clip, or a still taken from one (frame.ts), which only a `frame-` name may be.
-export const ownMediaNameSchema = z.string().regex(/^(?:[a-z0-9][a-z0-9-]{0,63}\.mp4|frame-[a-z0-9]{1,58}\.png)$/);
+// A clip, a still taken from one (frame.ts), which only a `frame-` name may be, or a part cut from a sound (trim.ts),
+// which only a `trim-` name may be.
+export const ownMediaNameSchema = z.string().regex(/^(?:[a-z0-9][a-z0-9-]{0,63}\.mp4|frame-[a-z0-9]{1,58}\.png|trim-[a-z0-9]{1,58}\.wav)$/);
 export const ownMediaPath = (name: string) => `${ownPrefix}${name}`;
 // The name of an own file, or null for a path in Studio's data folder.
 export function ownMediaName(path: string): string | null {
