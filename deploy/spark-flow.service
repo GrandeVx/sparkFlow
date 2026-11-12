@@ -4,6 +4,8 @@ Description=Spark Flow (node-canvas UI for Imagination Studio)
 # HOST is the tailnet address: it exists once Tailscale is up.
 Wants=network-online.target
 After=network-online.target tailscaled.service
+# The tailnet address appears a few seconds after tailscaled starts: keep retrying at boot instead of giving up.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -14,7 +16,7 @@ EnvironmentFile=/etc/spark-flow.env
 # Runs TypeScript through tsx (a dependency of apps/server); no server build. The same as `pnpm start`.
 ExecStart=/usr/local/bin/node --import tsx src/index.ts
 Restart=on-failure
-RestartSec=5
+RestartSec=3
 # 78: the config is invalid (the log says why); restarting would not help.
 RestartPreventExitStatus=78
 # The server ends in-flight requests within 5 s of SIGTERM.
