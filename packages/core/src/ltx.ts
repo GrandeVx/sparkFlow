@@ -9,13 +9,14 @@ type Params = Readonly<Record<string, string | number | boolean>>;
 // became 704 on the Spark) and a clip is 8k + 1 frames at 24 fps. The community weights advise up to 1280 × 720 and
 // 121 frames, 8 steps (4 to 16) and CFG 1 (1 to 4).
 export const ltxFps = 24;
-const ltxSeconds = [2, 4, 5, 8, 10] as const;
+const ltxSeconds = [2, 4, 5, 8, 10, 15, 20] as const;
 // Each shape's sizes, with the longest clip offered at each. Measured on the Spark on 2026-11-12: 10 s (241 frames) at
-// 1280 x 704 took 236 s and lowered free memory from 65 to 59 GiB with LTX loaded, so every size offers up to 10 s.
+// 1280 x 704 took 236 s and lowered free memory from 65 to 59 GiB with LTX loaded; 20 s (481 frames) took 629 s and
+// lowered it from 59 to 56 GiB. Every size offers up to 20 s.
 const ltxSizes: Record<string, readonly (readonly [width: number, height: number, longest: (typeof ltxSeconds)[number]])[]> = {
-  '16:9': [[768, 448, 10], [1024, 576, 10], [1280, 704, 10]],
-  '9:16': [[448, 768, 10], [576, 1024, 10], [704, 1280, 10]],
-  '1:1': [[512, 512, 10], [768, 768, 10], [960, 960, 10]],
+  '16:9': [[768, 448, 20], [1024, 576, 20], [1280, 704, 20]],
+  '9:16': [[448, 768, 20], [576, 1024, 20], [704, 1280, 20]],
+  '1:1': [[512, 512, 20], [768, 768, 20], [960, 960, 20]],
 };
 // 2 s is 49 frames, 5 s 121, 10 s 241.
 export const ltxFrames = (seconds: number) => seconds * ltxFps + 1;

@@ -22,10 +22,10 @@ describe('LTX-2.5 options', () => {
       }
     }
     // The largest sizes stop at 5 s until longer clips are measured; smaller ones go to 10 s.
-    expect(specs['frames']?.options.map((one) => [one.label, one.value])).toEqual([['2s', 49], ['4s', 97], ['5s', 121], ['8s', 193], ['10s', 241]]);
-    expect(ltxOptions(ltx, { aspect: '1:1', size: '960x960' }).params['frames']?.options.at(-1)?.value).toBe(241);
+    expect(specs['frames']?.options.map((one) => [one.label, one.value])).toEqual([['2s', 49], ['4s', 97], ['5s', 121], ['8s', 193], ['10s', 241], ['15s', 361], ['20s', 481]]);
+    expect(ltxOptions(ltx, { aspect: '1:1', size: '960x960' }).params['frames']?.options.at(-1)?.value).toBe(481);
     const small = ltxOptions(ltx, { size: '1024x576' }).params['frames'];
-    expect(small?.options.map((one) => [one.label, one.value])).toEqual([['2s', 49], ['4s', 97], ['5s', 121], ['8s', 193], ['10s', 241]]);
+    expect(small?.options.map((one) => [one.label, one.value])).toEqual([['2s', 49], ['4s', 97], ['5s', 121], ['8s', 193], ['10s', 241], ['15s', 361], ['20s', 481]]);
     expect(small?.options.every((one) => Number(one.value) % 8 === 1)).toBe(true);
     expect(specs['frames']?.options.every((one) => Number(one.value) % 8 === 1)).toBe(true);
     expect(specs['frames']?.default).toBe(121);
