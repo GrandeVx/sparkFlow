@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { assetPathSchema } from './assets';
 import { idSchema } from './ids';
+import { lipSyncOn, ltxLipSync } from './lipSync';
 import { nodeType } from './nodes';
 import { paramValue, type Choice, type NodeOptions, type ParamSpec } from './options';
 
@@ -35,13 +36,14 @@ export function ltxAudioFrames(seconds: number, longest: number, label: string):
 
 // The params a Video node on an LTX engine offers: the engine (its picker's current value), shape, size and length;
 // steps, CFG and seed as numbers. A size is the largest of its shape unless one is chosen. With an audio connected
-// (`fromAudio`) the length is the audio's.
+// (`fromAudio`) the length is the audio's, and lip sync (on unless turned off) raises the CFG and adds its strength.
 export function ltxOptions(engine: { id: string; label: string }, chosen: Params, fromAudio = false): NodeOptions {
   const aspect = spec(Object.keys(ltxSizes).map((value) => ({ value, label: value })), '16:9');
   const sizes = ltxSizes[String(paramValue(chosen, 'aspect', aspect))] ?? [];
   const size = spec(sizes.map(([width, height]) => ({ value: `${width}x${height}`, label: `${width} × ${height}` })));
   const longest = sizes.find(([width, height]) => `${width}x${height}` === paramValue(chosen, 'size', size))?.[2] ?? 5;
   const seconds = ltxSeconds.filter((one) => one <= longest);
+  const lipSync = lipSyncOn(chosen, fromAudio);
   return {
     params: {
       quality: { options: [{ value: engine.id, label: engine.label }], default: engine.id },
@@ -53,7 +55,8 @@ export function ltxOptions(engine: { id: string; label: string }, chosen: Params
     },
     ranges: {
       steps: { min: 4, max: 16, default: ltxDefaults.steps, integer: true },
-      cfg: { min: 1, max: 4, default: ltxDefaults.cfg, integer: false },
+      cfg: { min: 1, max: 4, default: lipSync ? ltxLipSync.cfg : ltxDefaults.cfg, integer: false },
+      ...(lipSync ? { modality: { min: 1, max: 10, default: ltxLipSync.modality, integer: false } } : {}),
       seed: { min: 0, max: Number.MAX_SAFE_INTEGER, default: null, integer: true },
     },
     limits: {},
@@ -96,20 +99,26 @@ export const ltxParamsSchema = z.object({
   first: assetPathSchema.optional(),
   last: assetPathSchema.optional(),
   audio: assetPathSchema.optional(),
+  // Lip sync (an audio connected): the modality guidance's scale, and the seconds of leading silence cut from the
+  // audio before it is sent (the original is put back under the clip shifted the same way).
+  modality: z.number().min(1).max(10).optional(),
+  audioStart: z.number().min(0).max(60).optional(),
 });
 export type LtxParams = z.infer<typeof ltxParamsSchema>;
 
 type Link = [string, number];
 export type ComfyWorkflow = Record<string, { class_type: string; inputs: Record<string, string | number | boolean | Link> }>;
 // ffmpeg's arguments (argv, no shell) to give the clip at `files.video` the original audio at `files.audio` in place of
-// the one LTX made from it, into `files.output`: the picture copied, the audio in AAC at 48 kHz, padded with silence or
-// cut to the clip's `duration`. Each input is read as a local file only.
-export function ltxSoundArgs(files: { video: string; audio: string; output: string }, duration: number): string[] {
+// the one LTX made from it, into `files.output`: the picture copied, the audio in AAC at 48 kHz from `start` s (the
+// silence lip sync cut before the run), padded with silence or cut to the clip's `duration`. Each input is read as a
+// local file only.
+export function ltxSoundArgs(files: { video: string; audio: string; output: string }, duration: number, start = 0): string[] {
   const length = String(Number(duration.toFixed(3)));
   const input = (file: string) => ['-protocol_whitelist', 'file', '-i', file];
   return [
     'ffmpeg', '-hide_banner', '-nostdin', '-v', 'error', '-y',
     ...input(files.video),
+    ...(start > 0 ? ['-ss', String(start)] : []),
     ...input(files.audio),
     '-map', '0:v:0', '-map', '1:a:0',
     '-af', `aformat=sample_rates=48000:channel_layouts=stereo,apad,atrim=end=${length}`,
@@ -136,6 +145,15 @@ const sampler = (params: LtxParams, model: Link, positive: Link, negative: Link,
   class_type: 'KSampler',
   inputs: { model, positive, negative, latent_image: latent, seed: params.seed, steps: params.steps, cfg: params.cfg, sampler_name: 'euler', scheduler: 'simple', denoise: 1 },
 });
+// Lip sync's model: core LTXVModalityGuidance (comfy_extras/nodes_lt.py) runs one more pass per step with the
+// audio-video cross-attention cut and pushes the result toward the coupled one, (scale - 1) x the difference. It is
+// a post-CFG hook on the model, so the KSampler stays; Lightricks' dual video/audio CFG is left out: the audio is held
+// (mask 0), so its CFG cannot change it, and unequal scales cost an unconditioned pass even at video CFG 1.
+const guided = (params: LtxParams): ComfyWorkflow =>
+  params.modality === undefined
+    ? {}
+    : { '19': { class_type: 'LTXVModalityGuidance', inputs: { model: ['14', 0], modality_scale: params.modality, start_percent: 0, end_percent: 1 } } };
+const modelOf = (params: LtxParams): Link => (params.modality === undefined ? ['14', 0] : ['19', 0]);
 const decoded = (latent: Link, prefix: string): ComfyWorkflow => ({
   '9': {
     class_type: 'LTXV25AVDecode',
@@ -200,8 +218,9 @@ export function ltxWorkflow(params: LtxParams, prefix: string, names: Readonly<R
         ...(audio === undefined ? {} : { reference_audio: ['13', 0] as Link, length_from_audio: false }),
       },
     },
+    ...guided(params),
   };
-  if (last === undefined) return { ...prep, '8': sampler(params, ['14', 0], ['14', 1], ['14', 2], ['14', 3]), ...decoded(['8', 0], prefix) };
+  if (last === undefined) return { ...prep, '8': sampler(params, modelOf(params), ['14', 1], ['14', 2], ['14', 3]), ...decoded(['8', 0], prefix) };
   return {
     ...prep,
     '12': { class_type: 'LoadImage', inputs: { image: name(last) } },
@@ -211,7 +230,7 @@ export function ltxWorkflow(params: LtxParams, prefix: string, names: Readonly<R
       inputs: { positive: ['14', 1], negative: ['14', 2], vae: ['1', 2], latent: ['15', 0], image: ['12', 0], frame_idx: -1, strength: 1 },
     },
     '17': { class_type: 'LTXVConcatAVLatent', inputs: { video_latent: ['16', 2], audio_latent: ['15', 1] } },
-    '8': sampler(params, ['14', 0], ['16', 0], ['16', 1], ['17', 0]),
+    '8': sampler(params, modelOf(params), ['16', 0], ['16', 1], ['17', 0]),
     '18': { class_type: 'LTXV25CropVideoGuide', inputs: { positive: ['16', 0], negative: ['16', 1], latent: ['8', 0] } },
     ...decoded(['18', 2], prefix),
   };

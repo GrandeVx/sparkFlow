@@ -127,6 +127,12 @@ describe("an engine's clip given its original audio", () => {
     expect(fetched).toEqual(['voice/a b.wav']);
     const ffmpeg = calls[1] ?? [];
     expect([ffmpeg[ffmpeg.indexOf('-t') + 1], ffmpeg[ffmpeg.indexOf('-c:v') + 1], ffmpeg.filter((one) => one === '-protocol_whitelist').length]).toEqual(['8.25', 'copy', 2]);
+    expect(ffmpeg).not.toContain('-ss');
+    // From where lip sync cut the silence: the audio's input starts there.
+    await writeFile(path.join(mediaDir, 'ltx-bbb.mp4'), 'clip');
+    await restorerOf(fakeRun())('@media/ltx-bbb.mp4', 'voice/a b.wav', live(), 0.403);
+    const shifted = calls.at(-1) ?? [];
+    expect(shifted.slice(shifted.indexOf('-ss'), shifted.indexOf('-ss') + 5)).toEqual(['-ss', '0.403', '-protocol_whitelist', 'file', '-i']);
   });
 
   it("fails with ffmpeg's last lines or a sound Studio does not have, keeping the old clip and no work", async () => {

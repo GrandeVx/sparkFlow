@@ -4,7 +4,9 @@ import {
   engineSteps,
   estimateBody,
   lookProblems,
+  lipSyncOn,
   lookRecipes,
+  ltxLipSyncLine,
   ltxOptions,
   ltxProblems,
   modelCatalogue,
@@ -20,7 +22,7 @@ import {
   type MediaAsset,
 } from '@spark-flow/core';
 import type { NodeProps } from '@xyflow/react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { MicVocal, Volume2, VolumeX } from 'lucide-react';
 import { useCapabilities, useDiscover, useEstimate, useVideoEngines } from '../api/studio';
 import { nodeCatalog } from '../canvas/catalog';
 import { useCanvas } from '../canvas/store';
@@ -92,6 +94,9 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const { icon: Icon, label } = nodeCatalog[type];
   const noun = label.toLowerCase();
   const sound = data.params['reference_video_sound'] === true;
+  // An LTX clip made to an audio lip-syncs it unless turned off.
+  const voiced = engine !== undefined && count('refAudios') === 1;
+  const lipSync = voiced && lipSyncOn(data.params, true);
 
   const still = media ? (
     <Media asset={media} frameFrom={id} />
@@ -107,7 +112,11 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   // Quiet lines under the prompt: why an edit runs another model, what the looks need; on an engine of ours, what it
   // cannot use.
   const notices = engine
-    ? [...ltxProblems(engine.label, ports, looks.length), ...(shown?.note ? [shown.note] : [])]
+    ? [
+        ...ltxProblems(engine.label, ports, looks.length),
+        ...(lipSync ? [`Lip sync starts the clip on the first sound and adds to the prompt: "${ltxLipSyncLine}"`] : []),
+        ...(shown?.note ? [shown.note] : []),
+      ]
     : caps
     ? [
         ...(editing ? [editModelNotice(caps, data.params)].filter((one) => one !== null) : []),
@@ -153,6 +162,19 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
             />
           </label>
         </SamplingControl>
+      )}
+      {voiced && (
+        <Tooltip label={lipSync ? 'Lip sync: the mouth follows the audio (about twice as slow)' : 'Lip sync is off'}>
+          <button
+            type="button"
+            aria-label="Lip sync"
+            aria-pressed={lipSync}
+            onClick={() => updateNode(id, { params: { ...data.params, lipSync: !lipSync } })}
+            className={`${icon} aria-pressed:bg-hover aria-pressed:text-fg`}
+          >
+            <MicVocal className="size-4" strokeWidth={1.75} />
+          </button>
+        </Tooltip>
       )}
       {refVideos && !engine && (
         <Tooltip label={sound ? 'Reference videos give their sound too' : "Reference videos' sound is left out"}>

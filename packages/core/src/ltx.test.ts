@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildLtxRequest } from './adapters/ltx';
 import { caps, edge, flow, node } from './fixtures';
+import { leadingSilence, ltxLipSyncLine, silenceArgs, soundFromArgs } from './lipSync';
 import { ltxAudioFrames, ltxOptions, ltxSoundArgs, ltxParamsSchema, ltxProblems, ltxWorkflow } from './ltx';
 import { inputsHash } from './stale';
 
@@ -68,6 +69,8 @@ describe('LTX-2.5 options', () => {
       '-t', '2.042', '-movflags', '+faststart',
       '/m/out.mp4',
     ]);
+    // From where lip sync cut the silence.
+    expect(ltxSoundArgs({ video: '/m/clip.mp4', audio: '/m/take.wav', output: '/m/out.mp4' }, 2, 0.403).slice(10, 16)).toEqual(['-ss', '0.403', '-protocol_whitelist', 'file', '-i', '/m/take.wav']);
   });
 });
 
@@ -90,14 +93,43 @@ describe('LTX-2.5 request', () => {
       last: [{ type: 'image' as const, path: '@media/frame-b1.png' }],
       refAudios: [{ type: 'audio' as const, path: 'voice/take.wav' }],
     };
-    const built = buildLtxRequest(video({ frames: 49 }), inputs, ltx, ['first', 'last', 'refAudios'], 3.3);
+    const built = buildLtxRequest(video({ frames: 49, lipSync: false }), inputs, ltx, ['first', 'last', 'refAudios'], 3.3);
     expect(built.ok && built.request.params).toEqual({ ...params, frames: 81, first: 'uploads/a.png', last: '@media/frame-b1.png', audio: 'voice/take.wav' });
     expect(built.ok && ltxParamsSchema.safeParse(built.request.params).success).toBe(true);
     expect(buildLtxRequest(video(), { first: inputs.first }, ltx, ['first'])).toMatchObject({ ok: true, request: { params: { frames: 121, first: 'uploads/a.png' } } });
-    expect(buildLtxRequest(video(), inputs, ltx, ['refAudios'], 25)).toEqual({ ok: false, errors: ['The audio is 25 s long; LTX-2.5 makes clips of up to 20 s: trim it or connect a shorter one'] });
+    expect(buildLtxRequest(video({ lipSync: false }), inputs, ltx, ['refAudios'], 25)).toEqual({ ok: false, errors: ['The audio is 25 s long; LTX-2.5 makes clips of up to 20 s: trim it or connect a shorter one'] });
     expect(buildLtxRequest(video(), inputs, ltx, ['refAudios'], new Error('Studio could not read the sound'))).toEqual({ ok: false, errors: ['Studio could not read the sound'] });
     const two = { refAudios: [...inputs.refAudios, { type: 'audio' as const, path: 'voice/other.wav' }] };
     expect(buildLtxRequest(video(), two, ltx, ['refAudios'], 3)).toEqual({ ok: false, errors: ['LTX-2.5 takes one audio: disconnect the others'] });
+  });
+
+  it('lip-syncs a connected audio unless turned off: guided, prompted, from the first sound, up to 15 s', () => {
+    const inputs = { first: [{ type: 'image' as const, path: 'uploads/a.png' }], refAudios: [{ type: 'audio' as const, path: 'voice/take.wav' }] };
+    const synced = { ...params, prompt: `A fox in the snow.\n\n${ltxLipSyncLine}`, cfg: 3, modality: 3, first: 'uploads/a.png', audio: 'voice/take.wav' };
+    // 3.3 s with 0.45 s of silence first: 2.85 s, 72 frames.
+    expect(buildLtxRequest(video(), inputs, ltx, ['first', 'refAudios'], 3.3, 0.45)).toEqual({ ok: true, request: { kind: 'video', target: 'ltx', params: { ...synced, frames: 73, audioStart: 0.45 } } });
+    expect(buildLtxRequest(video({ cfg: 1.5, modality: 5 }), inputs, ltx, ['first', 'refAudios'], 3.3)).toMatchObject({ ok: true, request: { params: { cfg: 1.5, modality: 5, frames: 81 } } });
+    expect(buildLtxRequest(video({ modality: 20 }), inputs, ltx, ['refAudios'], 3)).toEqual({ ok: false, errors: ['modality is a number from 1 to 10'] });
+    // Off, or with no audio: as before, the silence kept.
+    const off = buildLtxRequest(video({ lipSync: false }), inputs, ltx, ['first', 'refAudios'], 3.3, 0.45);
+    expect(off.ok && [off.request.params['prompt'], off.request.params['cfg'], 'modality' in off.request.params, off.request.params['frames']]).toEqual(['A fox in the snow.', 1, false, 81]);
+    expect(buildLtxRequest(video(), {}, ltx, ['prompt'])).toEqual({ ok: true, request: { kind: 'video', target: 'ltx', params } });
+    // Past 15 s after the silence: refused with what to do; 15.4 s with 0.5 s of silence fits.
+    expect(buildLtxRequest(video(), inputs, ltx, ['refAudios'], 18)).toEqual({ ok: false, errors: ['The audio is 18 s long; lip sync takes up to 15 s at a time: cut it into parts with a Trim node, or turn lip sync off'] });
+    expect(buildLtxRequest(video(), inputs, ltx, ['refAudios'], 15.4, 0.5)).toMatchObject({ ok: true, request: { params: { frames: 361 } } });
+    // A sound silent to its end (silencedetect reads its first 10 s): nothing to follow.
+    expect(buildLtxRequest(video(), inputs, ltx, ['refAudios'], 9.98, 9.95)).toEqual({ ok: false, errors: ['The audio is silent: lip sync finds no sound to follow'] });
+    // Its settings: CFG 3 and the lip-sync strength, offered only with an audio and lip sync on.
+    expect([ltxOptions(ltx, {}, true).ranges['cfg']?.default, ltxOptions(ltx, {}, true).ranges['modality']]).toEqual([3, { min: 1, max: 10, default: 3, integer: false }]);
+    expect([ltxOptions(ltx, { lipSync: false }, true).ranges['modality'], ltxOptions(ltx, {}).ranges['modality'], ltxOptions(ltx, {}).ranges['cfg']?.default]).toEqual([undefined, undefined, 1]);
+  });
+
+  it('finds the silence a sound starts with in silencedetect\'s report, and cuts it', () => {
+    expect(silenceArgs('/w/sound')).toEqual(['ffmpeg', '-hide_banner', '-nostdin', '-nostats', '-v', 'info', '-t', '10', '-protocol_whitelist', 'file', '-i', '/w/sound', '-af', 'silencedetect=noise=-35dB:d=0.1', '-vn', '-f', 'null', '-']);
+    const report = (start: string, end: string) => `Input #0, mp3\n[silencedetect @ 0x1] silence_start: ${start}\n[silencedetect @ 0x1] silence_end: ${end} | silence_duration: 0.4\n[silencedetect @ 0x1] silence_start: 7.2\n`;
+    // The first word's attack is kept: 0.05 s before the silence ends.
+    expect([report('0', '0.452744'), report('-0.002', '1.2'), report('2.5', '2.9'), report('0', '0.03'), 'no silence at all'].map(leadingSilence)).toEqual([0.403, 1.15, 0, 0, 0]);
+    expect(soundFromArgs('/w/sound', 0.403, '/w/cut.wav')).toEqual(['ffmpeg', '-hide_banner', '-nostdin', '-v', 'error', '-y', '-ss', '0.403', '-protocol_whitelist', 'file', '-i', '/w/sound', '-map', '0:a:0', '-c:a', 'pcm_s16le', '/w/cut.wav']);
   });
 
   it('refuses an empty prompt, out-of-range numbers, references and looks', () => {
@@ -219,6 +251,21 @@ describe('LTX-2.5 workflow', () => {
     }
     // An input that was not sent is a mistake of ours, not a run with a missing frame.
     expect(() => ltxWorkflow({ ...params, first: 'uploads/a.png' }, 'p')).toThrow('uploads/a.png was not sent to LTX-2.5');
+  });
+
+  it('adds modality guidance to the model the KSampler samples with, for lip sync', () => {
+    const names = { 'uploads/a.png': 'a.png', 'voice/take.wav': 't.wav', '@media/frame-b1.png': 'b.png' };
+    const synced = { ...params, first: 'uploads/a.png', audio: 'voice/take.wav', cfg: 3, modality: 3 };
+    const graph = ltxWorkflow(synced, 'p', names);
+    expect(graph['19']).toEqual({ class_type: 'LTXVModalityGuidance', inputs: { model: ['14', 0], modality_scale: 3, start_percent: 0, end_percent: 1 } });
+    expect(graph['8']).toMatchObject({ class_type: 'KSampler', inputs: { model: ['19', 0], positive: ['14', 1], cfg: 3, steps: 8, sampler_name: 'euler', scheduler: 'simple' } });
+    expect(ltxWorkflow({ ...synced, last: '@media/frame-b1.png' }, 'p', names)['8']?.inputs).toMatchObject({ model: ['19', 0], positive: ['16', 0] });
+    // Without it, as before.
+    expect([ltxWorkflow({ ...synced, modality: undefined }, 'p', names)['19'], ltxWorkflow({ ...synced, modality: undefined }, 'p', names)['8']?.inputs['model']]).toEqual([undefined, ['14', 0]]);
+    for (const one of [graph, ltxWorkflow({ ...synced, last: '@media/frame-b1.png' }, 'p', names)]) {
+      const links = Object.values(one).flatMap((node) => Object.values(node.inputs).filter((value) => Array.isArray(value)));
+      expect(links.every(([id]) => id in one)).toBe(true);
+    }
   });
 
   it('takes only sizes of multiples of 32 and lengths of 8k + 1 frames', () => {

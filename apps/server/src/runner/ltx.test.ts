@@ -125,7 +125,7 @@ describe('runner: a Video node on LTX-2.5', () => {
 
     // Audio longer than the longest clip, an input ComfyUI would not take, one we could not read: refused, nothing recorded.
     duration = 31;
-    await seed([sound, ltxNode()], [edge('s', 'v', 'refAudios')]);
+    await seed([sound, ltxNode({ lipSync: false })], [edge('s', 'v', 'refAudios')]);
     expect(await runnerOf({ studio: studioWith, ltxInput }).run(flowId, 'v')).toEqual({
       status: 400,
       body: { error: 'The audio is 31 s long; LTX-2.5 makes clips of up to 20 s: trim it or connect a shorter one' },
@@ -147,6 +147,51 @@ describe('runner: a Video node on LTX-2.5', () => {
     expect(await nodeOf()).toMatchObject({ generations: [] });
     expect((await nodeOf())?.pendingJob).toBeUndefined();
     expect(comfy.queued()).toEqual([id]);
+  });
+
+  it('lip-syncs an audio: the silence it starts with cut before it is sent, the graph guided, the original put back from there', async () => {
+    const studioWith = new Proxy({} as StudioClient, {
+      get: (_, name) => (name === 'probe' ? async () => ({ width: null, height: null, duration: 2.54, sound: true }) : () => Promise.reject(new Error(`Studio was asked ${String(name)}`))),
+    });
+    const ltxInput = async (one: string) => new Blob([`bytes of ${one}`]);
+    const cuts: string[] = [];
+    const ltxCut = {
+      lead: async (path: string) => (cuts.push(`lead ${path}`), 0.45),
+      from: async (path: string, start: number) => (cuts.push(`from ${path} ${start}`), new Blob([`${path} from ${start}`])),
+    };
+    const restored: unknown[][] = [];
+    const ltxSound = async (_clip: string, audio: string, _signal: AbortSignal, start?: number) => (restored.push([audio, start]), '@media/ltx-restored.mp4');
+    const sound = node('s', 'upload', { name: 'Take', asset: { type: 'audio', path: 'voice/take.wav' } });
+    await seed([sound, ltxNode()], [edge('s', 'v', 'refAudios')]);
+    expect(await runnerOf({ studio: studioWith, ltxInput, ltxSound, ltxCut }).run(flowId, 'v')).toMatchObject({ status: 202 });
+    expect(cuts).toEqual(['lead voice/take.wav', 'from voice/take.wav 0.45']);
+    const id = await promptId();
+    const cutName = Object.entries(comfy.inputs()).find(([, content]) => content === 'voice/take.wav from 0.45')?.[0];
+    expect(cutName).toMatch(/^spark-flow-[0-9a-f]{24}\.wav$/);
+    // 2.54 s less 0.45 s of silence: 2.09 s, 57 frames.
+    expect(comfy.sent(id)).toMatchObject({
+      '13': { inputs: { audio: cutName } },
+      '14': { inputs: { length: 57, prompt: expect.stringContaining('lip-syncs the vocals') } },
+      '19': { class_type: 'LTXVModalityGuidance', inputs: { model: ['14', 0], modality_scale: 3 } },
+      '8': { inputs: { model: ['19', 0], cfg: 3 } },
+    });
+    expect((await nodeOf())?.pendingJob?.request.params).toMatchObject({ audio: 'voice/take.wav', audioStart: 0.45, modality: 3, cfg: 3, frames: 57 });
+    comfy.run(id);
+    comfy.succeed(id);
+    await vi.waitFor(async () => expect((await nodeOf())?.generations).toHaveLength(1));
+    expect(restored).toEqual([['voice/take.wav', 0.45]]);
+
+    // An audio that cannot be read is refused before anything is sent; lip sync off cuts nothing.
+    const broken = { ...ltxCut, lead: async () => Promise.reject(new Error('Finding the silence at the start of the audio failed: Invalid data')) };
+    expect(await runnerOf({ studio: studioWith, ltxInput, ltxSound, ltxCut: broken }).run(flowId, 'v')).toEqual({
+      status: 502,
+      body: { error: "Take's sound could not be read: Finding the silence at the start of the audio failed: Invalid data" },
+    });
+    cuts.length = 0;
+    await seed([sound, ltxNode({ lipSync: false })], [edge('s', 'v', 'refAudios')]);
+    await runnerOf({ studio: studioWith, ltxInput, ltxSound, ltxCut }).run(flowId, 'v');
+    expect([cuts, (await nodeOf())?.pendingJob?.request.params['audioStart']]).toEqual([[], undefined]);
+    expect(comfy.sent(await promptId())).not.toHaveProperty('19');
   });
 
   it('gives a clip driven by an audio that audio as it was, or keeps its own and says so', async () => {

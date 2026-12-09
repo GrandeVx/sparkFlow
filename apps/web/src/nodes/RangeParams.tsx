@@ -21,6 +21,7 @@ const labels: Record<string, string> = {
   ar_cfg: 'Guidance (AR)',
   denoise: 'Re-draw strength',
   cfg: 'Guidance (CFG)',
+  modality: 'Lip-sync strength',
   seed: 'Seed',
 };
 

@@ -15,6 +15,7 @@ import { llmClient, loadServices } from './llm/client';
 import { commandRunner, runCommand } from './llm/command';
 import { createFrameExtractor } from './runner/frame';
 import { createTrimmer } from './runner/trim';
+import { soundCutter } from './runner/lipSync';
 import { createMixer, createSoundRestorer, discarder } from './runner/mix';
 import { inputReader, ownFile, ownUploader } from './runner/own';
 import { createRunner } from './runner/runner';
@@ -62,6 +63,7 @@ function start() {
   // An engine's run is given its pictures and sound from Studio's files or ours.
   const ltxInput = inputReader(config.studioUrl, fetch, mediaDir);
   const ltxSound = createSoundRestorer({ studioUrl: config.studioUrl, fetch, mediaDir, run: media });
+  const ltxCut = soundCutter({ input: ltxInput, run: media, mediaDir });
   // The run statistics are computed again once a run is recorded or a generation deleted.
   const stats = createRunStats({
     stores: [store, pictures],
@@ -79,7 +81,7 @@ function start() {
   };
   const packages = createPackages({ modelsDir: path.resolve(config.dataDir, 'models'), hub: { baseUrl: hfBaseUrl, fetch }, tokens, engineBusy });
   const ltxModels = (engineId: string) => packages.models(engineId);
-  const runner = createRunner({ recorded, store, studio, llm, comfy, ltxModels, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame, trim, ltxInput, ltxSound });
+  const runner = createRunner({ recorded, store, studio, llm, comfy, ltxModels, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame, trim, ltxInput, ltxSound, ltxCut });
   const pictureRunner = createRunner({ recorded, store: pictures, studio, signal: shutdown.signal, studioBlocked, named: entryNamed });
   const library = {
     characters: createEntryStore(config.dataDir, 'characters', characterSchema),

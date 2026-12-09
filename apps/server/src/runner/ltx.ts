@@ -2,6 +2,7 @@ import { ltxOutputNode, ltxParamsSchema, ltxWorkflow, timingOf, uploadSuffixes, 
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { comfySubmitTimeout, endedRun, runTimes, type ComfyClient } from '../engines/comfy';
+import type { SoundCutter } from './lipSync';
 import type { SoundRestorer } from './mix';
 import { ageMs, generation } from './results';
 
@@ -39,6 +40,8 @@ type Options = {
   input: InputReader;
   // Gives a clip the original audio that drove it in place of LTX's own (mix.ts createSoundRestorer).
   restore: SoundRestorer;
+  // Cuts the silence lip sync takes off the start of the audio (`audioStart`) before it is sent.
+  cut?: SoundCutter | undefined;
   // The files the engine's run loads (its active model package); undefined: the workflow's own.
   models?: ((engineId: string) => Promise<LtxModels | undefined>) | undefined;
   // Records the generation that ended `pending`, retrying until the write succeeds.
@@ -59,7 +62,7 @@ type Followed = { engine: VideoEngine; flowId: string; nodeId: string; pending: 
 
 // Polls the engine's queue and history until the run ends, then downloads its clip into our media folder. A run the
 // engine no longer knows (stopped or restarted) is an error; one we cancelled is cancelled however it ends.
-export function ltxRuns({ comfy, input, restore, models, record, once, pollMs, maxPendingMs, lookupForMs = comfySubmitTimeout + 30_000, silentForMs = 3 * 60_000, signal }: Options): LtxRuns {
+export function ltxRuns({ comfy, input, restore, cut, models, record, once, pollMs, maxPendingMs, lookupForMs = comfySubmitTimeout + 30_000, silentForMs = 3 * 60_000, signal }: Options): LtxRuns {
   // The runs being followed, by job id.
   const followed = new Map<string, Followed>();
   // Runs about to be sent, by a key of their own, with their engine's id.
@@ -101,14 +104,14 @@ export function ltxRuns({ comfy, input, restore, models, record, once, pollMs, m
     const controller = new AbortController();
     downloads.set(jobId, controller);
     const within = signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]);
-    const audio = ltxParamsSchema.safeParse(request.params).data?.audio;
+    const { audio, audioStart } = ltxParamsSchema.safeParse(request.params).data ?? {};
     return comfy.download(engine, result.file, within).then(
       async (path) => {
         const made = generation(jobId, request, 'ok', [{ type: 'video', path }]);
         if (audio === undefined) return made;
         // The audio that drove the clip, as it was: LTX's is made from it through its audio VAE. Should it fail, the
         // clip keeps LTX's.
-        return restore(path, audio, within).then(
+        return restore(path, audio, within, audioStart).then(
           (restored) => generation(jobId, request, 'ok', [{ type: 'video', path: restored }]),
           (error: unknown) => {
             if (controller.signal.aborted) return generation(jobId, request, 'cancelled');
@@ -150,10 +153,13 @@ export function ltxRuns({ comfy, input, restore, models, record, once, pollMs, m
   }
 
   // Each input is named by its content (the same picture is one file however often it is sent) and its type's suffix.
-  async function sent(engine: VideoEngine, path: string, signal: AbortSignal): Promise<readonly [string, string]> {
-    const suffix = inputSuffixes.find((one) => path.toLowerCase().endsWith(one));
-    if (suffix === undefined) throw new Error(`${path} is not a picture or a sound ${engine.label} can read`);
-    const file = await input(path, signal);
+  // A sound sent from `start` s is cut first, into a WAV.
+  async function sent(engine: VideoEngine, path: string, signal: AbortSignal, start = 0): Promise<readonly [string, string]> {
+    const found = inputSuffixes.find((one) => path.toLowerCase().endsWith(one));
+    if (found === undefined) throw new Error(`${path} is not a picture or a sound ${engine.label} can read`);
+    if (start > 0 && cut === undefined) throw new Error('No audio tools are configured on the server');
+    const suffix = start > 0 ? '.wav' : found;
+    const file = start > 0 && cut !== undefined ? await cut.from(path, start, signal) : await input(path, signal);
     const digest = createHash('sha256').update(new Uint8Array(await file.arrayBuffer())).digest('hex');
     return [path, await comfy.upload(engine, file, `spark-flow-${digest.slice(0, 24)}${suffix}`)] as const;
   }
@@ -164,7 +170,7 @@ export function ltxRuns({ comfy, input, restore, models, record, once, pollMs, m
       const stop = new AbortController();
       const within = AbortSignal.any([stop.signal, ...(given ? [given] : []), ...(signal ? [signal] : [])]);
       try {
-        return Object.fromEntries(await Promise.all(paths.map((path) => sent(engine, path, within))));
+        return Object.fromEntries(await Promise.all(paths.map((path) => sent(engine, path, within, path === params.audio ? params.audioStart : 0))));
       } catch (error) {
         // The first to fail stops the others.
         stop.abort();

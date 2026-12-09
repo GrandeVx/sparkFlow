@@ -9,6 +9,7 @@ import {
   givesOnly,
   inputsHash,
   limiter,
+  lipSyncOn,
   ltxParamsSchema,
   resolveInputs,
   runFacts,
@@ -37,6 +38,7 @@ import type { LlmClient } from '../llm/client';
 import { submitTimeout, type StudioClient } from '../studio-client';
 import { activeChain, createChains } from './chain';
 import { frameRuns, type FrameExtractor } from './frame';
+import type { SoundCutter } from './lipSync';
 import { ltxJobId, ltxRuns, type InputReader } from './ltx';
 import type { Mixer, SoundRestorer } from './mix';
 import { ownPaths, withStudioPaths } from './own';
@@ -99,6 +101,8 @@ type RunnerOptions = {
   // Gives a clip driven by an audio that audio as it was (mix.ts createSoundRestorer). Absent: the clip keeps its own,
   // and its generation says so.
   ltxSound?: SoundRestorer;
+  // Finds and cuts the silence at the start of a lip-synced run's audio (lipSync.ts soundCutter). Absent: none is cut.
+  ltxCut?: SoundCutter;
   // The files an engine's run loads: its active model package's (packages/installer.ts). Absent, or undefined for the
   // engine: the uncensored build's.
   ltxModels?: (engineId: string) => Promise<LtxModels | undefined>;
@@ -145,6 +149,7 @@ export function createRunner({
   ltxSilentForMs,
   ltxInput = async () => Promise.reject(new Error('No input reader is configured on the server')),
   ltxSound = async () => Promise.reject(new Error('No audio tools are configured on the server')),
+  ltxCut,
   ltxModels,
   named = (flow) => `The flow "${flow.name}"`,
   mix,
@@ -334,7 +339,7 @@ export function createRunner({
   }
 
   // Runs on an engine of ours (runner/ltx.ts).
-  const ltx = comfy && ltxRuns({ comfy, input: ltxInput, restore: ltxSound, models: ltxModels, record, once, pollMs, maxPendingMs, lookupForMs: ltxLookupForMs, silentForMs: ltxSilentForMs, signal });
+  const ltx = comfy && ltxRuns({ comfy, input: ltxInput, restore: ltxSound, cut: ltxCut, models: ltxModels, record, once, pollMs, maxPendingMs, lookupForMs: ltxLookupForMs, silentForMs: ltxSilentForMs, signal });
   const followLtx = (flowId: string, nodeId: string, pending: PendingJob) =>
     ltx === undefined
       ? void record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'error', [], 'No video engine is configured on the server'))
@@ -508,7 +513,13 @@ export function createRunner({
             (probe) => probe.duration ?? new Error(`Studio could not read the length of ${sound.from.name}'s sound`),
             (error: unknown) => new Error(`Studio could not read ${sound.from.name}'s sound: ${errorText(error)}`),
           );
-    const built = buildLtxRequest(seeded, inputs, engine, ports, audioSeconds);
+    // Lip sync starts the clip on the first sound: the silence before it is cut from the audio sent.
+    const lead =
+      typeof audioSeconds !== 'number' || sound === undefined || sound.asset.type === 'text' || ltxCut === undefined || !lipSyncOn(seeded.params, true)
+        ? 0
+        : await ltxCut.lead(sound.asset.path, AbortSignal.any([AbortSignal.timeout(2 * 60_000), ...(signal ? [signal] : [])])).catch((error: unknown) => new Error(`${sound.from.name}'s sound could not be read: ${errorText(error)}`));
+    if (lead instanceof Error) return fail(502, lead.message);
+    const built = buildLtxRequest(seeded, inputs, engine, ports, audioSeconds, lead);
     // What LTX cannot use comes before what is missing upstream: it says what to change.
     if (!built.ok) return fail(400, built.errors.join('; '));
     if (problems.length > 0) return refusal(problems);

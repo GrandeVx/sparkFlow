@@ -11,6 +11,7 @@ export * from './frame';
 export * from './trim';
 export * from './inputs';
 export * from './library';
+export * from './lipSync';
 export * from './limit';
 export * from './llm';
 export * from './looks';
