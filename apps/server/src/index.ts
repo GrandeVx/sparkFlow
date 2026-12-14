@@ -15,6 +15,7 @@ import { createEntryStore } from './library/store';
 import { createWorkshop, entryNamed } from './library/workshop';
 import { llmClient, loadServices } from './llm/client';
 import { commandRunner, runCommand } from './llm/command';
+import { createLlmSettings } from './llm/settings';
 import { createFrameExtractor } from './runner/frame';
 import { createTrimmer } from './runner/trim';
 import { soundCutter } from './runner/lipSync';
@@ -50,7 +51,17 @@ function start() {
   const mediaDir = path.join(config.dataDir, 'media');
   mkdirSync(mediaDir, { recursive: true });
   // An LLM is shown our own stills as they are, and Studio's pictures from Studio.
-  const llm = llmClient(file.llm, fetch, ownFile(studio.file, mediaDir));
+  // Combines static config providers with user-configured endpoints from Settings (`<DATA_DIR>/llm-settings.json`).
+  const llmSettings = createLlmSettings(config.dataDir);
+  const llm = llmClient(
+    () => {
+      const custom = llmSettings.providers();
+      const customIds = new Set(custom.map((one) => one.id));
+      return [...custom, ...file.llm.filter((one) => !customIds.has(one.id))];
+    },
+    fetch,
+    ownFile(studio.file, mediaDir),
+  );
   // The runner gives Studio no work while an LLM loads or a video engine is up; the services ask the runner what it
   // has in Studio.
   const studioBlocked = () => services.studioBlocked();
@@ -129,7 +140,7 @@ function start() {
     stats.invalidate();
     void sweep();
   };
-  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmServices: services, comfy, tela, media: { dir: mediaDir, run: media }, thumbs, stats, packages: { packages, tokens } });
+  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmSettings, llmServices: services, comfy, tela, dataDir: config.dataDir, media: { dir: mediaDir, run: media }, thumbs, stats, packages: { packages, tokens } });
   return { config, app, runners: [runner, pictureRunner], sweep, packages };
 }
 

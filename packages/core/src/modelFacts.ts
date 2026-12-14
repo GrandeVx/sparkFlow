@@ -72,12 +72,33 @@ export const modelFacts: Readonly<Record<string, ModelFacts>> = {
     can: ['refs', 't2v'],
     quality: ['With sound'],
   },
+  'tela/codecs': {
+    publisher: 'MiniMax · Qwen',
+    description: 'Shared H3 codecs required once for all Tela video & image models: Qwen3-VL INT8 text encoder, Video VAE INT8, and Audio VAE FP32.',
+    image: h3,
+    can: ['t2v', 't2i'],
+    quality: ['Required once', '~30 GB'],
+  },
   'tela/fl2va-int4': {
     publisher: 'Sfumato · MiniMax',
     description: 'Native C++/CUDA H3 FL2VA quantized to INT4 (W4A8): 11 GB weights, 42 GB peak RAM, 8-step Draft + x0 Latent Refine.',
     image: h3,
     can: ['t2v', 'i2v'],
     quality: ['INT4 W4A8', 'With sound', 'Draft → Refine'],
+  },
+  'tela/fl2va-int8': {
+    publisher: 'MiniMax',
+    description: 'Native C++/CUDA H3 FL2VA in INT8 ConvRot: ~21 GB weights, near-lossless quality for production refine.',
+    image: h3,
+    can: ['t2v', 'i2v'],
+    quality: ['INT8', 'With sound', 'Production'],
+  },
+  'tela/fl2va-bf16': {
+    publisher: 'MiniMax',
+    description: 'Native C++/CUDA H3 FL2VA in full BF16: ~40 GB weights, reference-grade quality for final production refine.',
+    image: h3,
+    can: ['t2v', 'i2v'],
+    quality: ['BF16', 'With sound', 'Reference'],
   },
   'tela/ref2va-int4': {
     publisher: 'Sfumato · MiniMax',

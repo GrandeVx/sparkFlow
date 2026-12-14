@@ -27,6 +27,8 @@ export const llmProviderSchema = z
     baseUrl: rootUrlSchema.refine((url) => !/^https?:\/\/[^/]+\/(.*\/)?v1$/i.test(url), 'a baseUrl ends before /v1, which is added to it'),
     model: z.string().min(1),
     vision: z.boolean(),
+    // Optional Bearer token for remote or authenticated OpenAI-compatible endpoints.
+    apiKey: z.string().min(1).optional(),
     start: commandSchema.optional(),
     stop: commandSchema.optional(),
     // How long a start may take until the service answers.
@@ -40,6 +42,33 @@ export type LlmProvider = z.infer<typeof llmProviderSchema>;
 export const llmProvidersSchema = z
   .array(llmProviderSchema)
   .refine((list) => new Set(list.map((one) => one.id)).size === list.length, 'provider ids repeat');
+
+// User-configured OpenAI-compatible LLM endpoint saved via Settings (`PUT /app-api/llm/settings`).
+export const llmEndpointInputSchema = z.object({
+  id: idSchema,
+  label: z.string().trim().min(1).max(80),
+  baseUrl: rootUrlSchema.refine((url) => !/^https?:\/\/[^/]+\/(.*\/)?v1$/i.test(url), 'a baseUrl ends before /v1, which is added to it'),
+  model: z.string().trim().min(1).max(200),
+  vision: z.boolean().default(false),
+  // Empty string clears a saved key; undefined keeps any existing saved key.
+  apiKey: z.string().max(512).optional(),
+});
+export type LlmEndpointInput = z.infer<typeof llmEndpointInputSchema>;
+export const llmEndpointsInputSchema = z
+  .array(llmEndpointInputSchema)
+  .max(16)
+  .refine((list) => new Set(list.map((one) => one.id)).size === list.length, 'endpoint ids repeat');
+
+// Returned by `GET /app-api/llm/settings` (never sends the raw apiKey back to the browser).
+export const llmEndpointViewSchema = z.object({
+  id: idSchema,
+  label: z.string(),
+  baseUrl: z.string(),
+  model: z.string(),
+  vision: z.boolean(),
+  apiKeySet: z.boolean(),
+});
+export type LlmEndpointView = z.infer<typeof llmEndpointViewSchema>;
 
 // A service the server starts and stops, as the server last saw it; `since` (ISO) is when it got there.
 export const llmServiceStates = ['stopped', 'starting', 'running', 'stopping', 'failed'] as const;

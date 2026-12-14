@@ -3,11 +3,11 @@ import { z } from 'zod';
 
 const uploadedSchema = z.object({ path: assetPathSchema });
 
-// XHR rather than fetch: only XHR reports upload progress. Resolves with the file's path in Studio's data folder.
+// XHR rather than fetch: only XHR reports upload progress. Uploads directly to Spark Flow's own media folder.
 export function uploadFile(file: File, onProgress: (fraction: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/upload');
+    xhr.open('POST', '/app-api/media/upload');
     xhr.upload.onprogress = (event) => event.lengthComputable && onProgress(event.loaded / event.total);
     xhr.onerror = () => reject(new Error('The upload could not reach the server'));
     xhr.onload = () => {
@@ -15,7 +15,7 @@ export function uploadFile(file: File, onProgress: (fraction: number) => void): 
       try {
         resolve(uploadedSchema.parse(JSON.parse(xhr.responseText)).path);
       } catch {
-        reject(new Error('Studio answered the upload with something unexpected'));
+        reject(new Error('The server answered the upload with something unexpected'));
       }
     };
     const body = new FormData();

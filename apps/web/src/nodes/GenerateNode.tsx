@@ -64,8 +64,8 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const discover = useDiscover();
   const engines = useVideoEngines();
   const telaStatus = useTelaStatus().data;
-  const isTelaVideo = type === 'video' && isTelaVideoNode(data.params);
-  const isTelaImage = type === 'image' && isTelaImageNode(data.params);
+  const isTelaVideo = type === 'video' && (isTelaVideoNode(data.params) || (caps === undefined && data.params['quality'] === undefined));
+  const isTelaImage = type === 'image' && (isTelaImageNode(data.params) || (caps === undefined && data.params['image_model'] === undefined));
   const isTela = isTelaVideo || isTelaImage;
   const engine = type === 'video' && !isTelaVideo ? videoEngineOf(data.params, engines) : undefined;
   const control = useServiceControl(engine, true);

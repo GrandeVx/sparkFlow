@@ -1,4 +1,4 @@
-import { type Flow, type FrameAt, type NodeType, type PortType, type TrimMedia } from '@spark-flow/core';
+import { TELA_IMAGE_ENGINE, TELA_VIDEO_ENGINE, type Flow, type FrameAt, type NodeType, type PortType, type TrimMedia } from '@spark-flow/core';
 import { applyEdgeChanges, applyNodeChanges, type EdgeChange, type NodeChange, type XYPosition } from '@xyflow/react';
 import { create } from 'zustand';
 import { docKey, outputHandle, toCanvas, toFlow, type CanvasEdge, type CanvasNode, type FlowMeta, type NodeData } from '../flow/convert';
@@ -244,12 +244,18 @@ export const useCanvas = create<CanvasState>()((set, get) => {
 
     addNode(type, position) {
       const id = newId();
+      const params: NodeData['params'] =
+        type === 'video'
+          ? { quality: TELA_VIDEO_ENGINE, tela_mode: 'draft', tela_quant: 'w4a8' }
+          : type === 'image'
+            ? { image_model: TELA_IMAGE_ENGINE, tela_quant: 'w4a8' }
+            : {};
       const node: CanvasNode = {
         id,
         type,
         position,
         selected: true,
-        data: { name: nodeCatalog[type].label, prompt: '', params: {}, generations: [] },
+        data: { name: nodeCatalog[type].label, prompt: '', params, generations: [] },
       };
       edit((state) => ({ nodes: [...state.nodes.map((one) => ({ ...one, selected: false })), node] }));
       return id;

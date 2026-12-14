@@ -10,12 +10,13 @@ import type { FlowStore } from './flows/store';
 import { requestGuard } from './guard';
 import { health } from './health';
 import type { CommandRunner } from './llm/command';
-import { mediaFiles, mediaProbe } from './media';
+import { mediaFiles, mediaProbe, mediaUpload } from './media';
 import { libraryRoutes } from './library/routes';
 import type { EntryStore } from './library/store';
 import type { Workshop } from './library/workshop';
 import type { LlmClient } from './llm/client';
 import { llmRoutes } from './llm/routes';
+import type { LlmSettingsStore } from './llm/settings';
 import { memoryRelease } from './memory';
 import type { Packages } from './packages/installer';
 import { packageRoutes, tokenRoutes } from './packages/routes';
@@ -25,6 +26,7 @@ import type { Runner } from './runner/runner';
 import type { Services } from './services/service';
 import { statsRoute, type RunStats } from './stats';
 import { webApp } from './static';
+import { systemRoutes } from './system';
 import { thumbRoute, type Thumbs } from './thumbs';
 
 type AppOptions = {
@@ -37,6 +39,10 @@ type AppOptions = {
   // The library of characters and places, and the making of their pictures.
   library?: { characters: EntryStore<Character>; places: EntryStore<Place>; workshop: Workshop };
   llm?: LlmClient;
+  // User-configured OpenAI-compatible LLM endpoints, persisted in `<DATA_DIR>/llm-settings.json`.
+  llmSettings?: LlmSettingsStore;
+  // Standalone host storage/memory status at `/app-api/system/status`.
+  dataDir?: string;
   // Starts and stops the LLM services that have commands, and the video engines.
   llmServices?: Services<LlmProvider | EngineService>;
   // The video engines (LTX-2.5), listed and started at /app-api/engines.
@@ -57,7 +63,7 @@ type AppOptions = {
   packages?: { packages: Packages; tokens: TokenStore };
 };
 
-export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, tela, webDir, media, thumbs, stats, packages }: AppOptions): Hono {
+export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmSettings, llmServices, comfy, tela, dataDir, webDir, media, thumbs, stats, packages }: AppOptions): Hono {
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
@@ -66,11 +72,13 @@ export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flo
     app.route('/app-api/characters', libraryRoutes('character', library.characters, characterSchema, library.workshop));
     app.route('/app-api/places', libraryRoutes('place', library.places, placeSchema, library.workshop));
   }
-  if (llm) app.route('/app-api/llm', llmRoutes(llm, llmServices));
+  if (llm) app.route('/app-api/llm', llmRoutes(llm, llmServices, llmSettings));
   if (comfy && llmServices) app.route('/app-api/engines', engineRoutes(comfy, llmServices));
   if (tela !== undefined) app.route('/app-api/tela', telaRoutes(tela));
+  if (dataDir !== undefined) app.route('/app-api/system', systemRoutes(dataDir));
   app.post('/app-api/memory/release', memoryRelease(studioUrl, fetchFn));
   if (media !== undefined) {
+    app.post('/app-api/media/upload', mediaUpload(media.dir));
     app.get('/app-api/media/:name', mediaFiles(media.dir));
     app.get('/app-api/media/:name/probe', mediaProbe(media.dir, media.run));
   }

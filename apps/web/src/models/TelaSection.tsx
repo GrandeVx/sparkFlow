@@ -7,13 +7,19 @@ import { Confirm } from '../ui/Confirm';
 import { Detail, ModelCard, primaryButton, secondaryButton, StateDot } from './ModelCard';
 
 const names: Record<TelaVariant, string> = {
+  codecs: 'H3 Shared Codecs (Required Once)',
   'fl2va-int4': 'MiniMax-H3 FL2VA (INT4 W4A8)',
+  'fl2va-int8': 'MiniMax-H3 FL2VA (INT8 ConvRot)',
+  'fl2va-bf16': 'MiniMax-H3 FL2VA (BF16 Reference)',
   'ref2va-int4': 'MiniMax-H3 Ref2VA (INT4 W4A8)',
   'image-int4': 'MiniMax-H3 Image (INT4 W4A8)',
 };
 
 const variantFileHint: Record<TelaVariant, string> = {
+  codecs: '',
   'fl2va-int4': 'fl2va-int4',
+  'fl2va-int8': 'fl2va_pruned_int8',
+  'fl2va-bf16': 'fl2va_pruned_bf16',
   'ref2va-int4': 'ref2va-int4',
   'image-int4': 'image-int4',
 };
@@ -189,8 +195,10 @@ export function TelaSection({ kind, freeGb }: { kind: 'video' | 'image'; freeGb:
   const status = useTelaStatus().data;
   const list = packages.data ?? [];
   const available = packages.data != null;
-  const variants: readonly TelaVariant[] = kind === 'video' ? ['fl2va-int4', 'ref2va-int4'] : ['image-int4'];
+  const variants: readonly TelaVariant[] =
+    kind === 'video' ? ['codecs', 'fl2va-int4', 'fl2va-int8', 'fl2va-bf16', 'ref2va-int4'] : ['image-int4'];
   const hostFiles = new Set((status?.checkpoints ?? []).map((c) => c.file.toLowerCase()));
+  const codecsReady = status?.codecs.text === true && status?.codecs.videoVae === true && status?.codecs.audioVae === true;
 
   return (
     <section>
@@ -220,7 +228,7 @@ export function TelaSection({ kind, freeGb }: { kind: 'video' | 'image'; freeGb:
       <div className="grid grid-cols-3 items-start gap-4">
         {variants.map((variant) => {
           const hint = variantFileHint[variant];
-          const detected = [...hostFiles].some((f) => f.includes(hint));
+          const detected = variant === 'codecs' ? codecsReady : [...hostFiles].some((f) => f.includes(hint));
           return (
             <TelaCard
               key={variant}

@@ -5,7 +5,7 @@ import { idSchema } from './ids';
 // (apps/server packages/). The engine whose id is the family runs on its active variant.
 export const packageFamilies = ['ltx25', 'tela-h3'] as const;
 export const ltxVariants = ['official', 'community', 'uncensored'] as const;
-export const telaVariants = ['fl2va-int4', 'ref2va-int4', 'image-int4'] as const;
+export const telaVariants = ['codecs', 'fl2va-int4', 'fl2va-int8', 'fl2va-bf16', 'ref2va-int4', 'image-int4'] as const;
 export const packageVariants = [...ltxVariants, ...telaVariants] as const;
 export const packageStates = ['installed', 'not-installed', 'installing', 'failed'] as const;
 

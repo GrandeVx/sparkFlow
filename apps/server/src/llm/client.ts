@@ -77,30 +77,40 @@ export const imageBytesLimit = 20 * 1024 * 1024;
 const reachTimeout = 2_000;
 
 // One adapter for every provider: the OpenAI-compatible `POST {baseUrl}/v1/chat/completions`, not streamed. Pictures
-// are read from Studio here and sent inline as data URLs, so the provider needs no route to Studio.
+// are read locally and sent inline as data URLs, so the provider needs no route back to the server.
 export function llmClient(
-  providers: readonly LlmProvider[],
+  providersOrFn: readonly LlmProvider[] | (() => readonly LlmProvider[]),
   fetchFn: typeof fetch,
   file: StudioClient['file'],
   timeoutMs = 10 * 60_000,
 ): LlmClient {
+  const getProviders = typeof providersOrFn === 'function' ? providersOrFn : () => providersOrFn;
+  const authHeaders = (provider: LlmProvider): Record<string, string> =>
+    provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : {};
   return {
-    providers,
+    get providers() {
+      return getProviders();
+    },
     async reachable(provider) {
       try {
-        return (await fetchFn(`${provider.baseUrl}/v1/models`, { signal: AbortSignal.timeout(reachTimeout) })).ok;
+        return (
+          await fetchFn(`${provider.baseUrl}/v1/models`, {
+            headers: authHeaders(provider),
+            signal: AbortSignal.timeout(reachTimeout),
+          })
+        ).ok;
       } catch {
         return false;
       }
     },
     async complete(request, signal) {
       const params = paramsSchema.parse(request.params);
-      const provider = providers.find((one) => one.id === params.provider);
+      const provider = getProviders().find((one) => one.id === params.provider);
       if (provider === undefined) throw new Error(`The LLM ${params.provider} is no longer configured on the server`);
       const files = await Promise.all(
         params.images.map((path) =>
           file(path).catch((error: unknown) => {
-            throw new Error(`Could not read ${path} from Studio`, { cause: error });
+            throw new Error(`Could not read ${path}`, { cause: error });
           }),
         ),
       );
@@ -119,7 +129,7 @@ export function llmClient(
       ];
       const res = await fetchFn(`${provider.baseUrl}/v1/chat/completions`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...authHeaders(provider) },
         body: JSON.stringify({ model: params.model, messages, stream: false }),
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       });

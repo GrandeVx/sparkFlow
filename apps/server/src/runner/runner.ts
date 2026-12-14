@@ -724,8 +724,8 @@ export function createRunner({
     if (!built.ok) return fail(400, built.errors.join('; '));
     const status = await tela.detect();
     if (!status.available) return fail(503, status.why ?? 'Tela engine is not available on this host');
-    const refused = await clearForRun('tela-h3');
-    if (refused !== null) return fail(refused.status, refused.error);
+    // Best-effort release if Studio is present; never block standalone Tela when Studio is not running.
+    await clearForRun('tela-h3').catch(() => null);
 
     let saveX0Path: string | undefined;
     let draftSession: DraftSession | undefined;
@@ -980,8 +980,7 @@ export function createRunner({
         }
         const status = await tela.detect();
         if (!status.available) return fail(503, status.why ?? 'Tela engine is not available on this host');
-        const refused = await clearForRun('tela-h3');
-        if (refused !== null) return fail(refused.status, refused.error);
+        await clearForRun('tela-h3').catch(() => null);
 
         const request = buildTelaRefineRequest(draft, body);
         const pending: PendingJob = {

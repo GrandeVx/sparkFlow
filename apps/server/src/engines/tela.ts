@@ -54,11 +54,14 @@ export type TelaOptions = {
 };
 
 const DEFAULT_BIN_CANDIDATES = [
+  '/opt/ai/tela/native/build/sm121/h3',
   '/srv/ai/imagination-studio/h3_track_b/tela/native/build/sm121/h3',
   '/usr/local/bin/h3',
 ];
 
 const DEFAULT_MODELS_CANDIDATES = [
+  '/srv/ai/spark-flow/data/models/tela-h3-codecs',
+  '/srv/ai/spark-flow/data/models/tela-h3',
   '/srv/ai/imagination-studio/h3_quant_study/models',
   '/srv/ai/imagination-studio/h3_track_b/models',
   '/srv/ai/imagination-studio/models/FastH3-Comfy',
@@ -286,7 +289,7 @@ export function createTelaRunner({ binary, modelsDir, packagesModelsDir, mediaDi
   }
 
   async function resolveModelsDir(): Promise<string | null> {
-    const candidates = modelsDir ? [modelsDir] : DEFAULT_MODELS_CANDIDATES;
+    const candidates = modelsDir ? [modelsDir] : [path.join(packagesModelsDir, 'tela-h3-codecs'), ...DEFAULT_MODELS_CANDIDATES];
     for (const candidate of candidates) {
       if (await isDirectory(candidate)) return candidate;
     }
