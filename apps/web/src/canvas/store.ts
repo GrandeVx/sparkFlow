@@ -68,12 +68,15 @@ type CanvasState = {
 const HISTORY = 100;
 const graph = (state: CanvasState): Snapshot => ({ nodes: state.nodes, edges: state.edges });
 
-type RunnerFields = Pick<NodeData, 'generations' | 'pendingJob' | 'submitting' | 'selected'>;
+type RunnerFields = Pick<NodeData, 'generations' | 'pendingJob' | 'submitting' | 'draftSession' | 'selected'>;
 
 // Whether two copies of a node's runner fields say the same: generations are only ever added, never changed.
 const sameRuns = (a: RunnerFields, b: RunnerFields) =>
   a.pendingJob?.jobId === b.pendingJob?.jobId &&
   a.submitting?.token === b.submitting?.token &&
+  a.draftSession?.id === b.draftSession?.id &&
+  a.draftSession?.state === b.draftSession?.state &&
+  a.draftSession?.latentBytes === b.draftSession?.latentBytes &&
   a.generations.length === b.generations.length &&
   a.generations.every((one, index) => one.id === b.generations[index]?.id && one.status === b.generations[index]?.status);
 
@@ -86,8 +89,8 @@ function withRunnerFields(nodes: CanvasNode[], from: ReadonlyMap<string, RunnerF
     if (runner === undefined) return node;
     const select = chained.has(node.id) && node.data.selected !== runner.selected;
     if (sameRuns(node.data, runner) && !select) return node;
-    const { generations, pendingJob, submitting } = runner;
-    return { ...node, data: { ...node.data, generations, pendingJob, submitting, ...(select ? { selected: runner.selected } : {}) } };
+    const { generations, pendingJob, submitting, draftSession } = runner;
+    return { ...node, data: { ...node.data, generations, pendingJob, submitting, draftSession, ...(select ? { selected: runner.selected } : {}) } };
   });
   return next.every((node, index) => node === nodes[index]) ? nodes : next;
 }

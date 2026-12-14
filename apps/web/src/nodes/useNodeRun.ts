@@ -1,4 +1,5 @@
 import { useEngineJob, useJob } from '../api/studio';
+import { useTelaJob } from '../api/tela';
 import { useCanvas } from '../canvas/store';
 import type { NodeData } from '../flow/convert';
 import { useRuns } from '../run/runs';
@@ -26,7 +27,8 @@ export function useNodeRun(id: string, data: NodeData): NodeRun {
   const request = data.pendingJob?.request;
   const engineId = request?.target === 'ltx' ? String(request.params['engine']) : undefined;
   const engineJob = useEngineJob(engineId, engineId === undefined ? undefined : data.pendingJob?.jobId);
-  const view = runView(data, starting, job, jobs, engineJob);
+  const telaJob = useTelaJob(request?.target === 'tela' ? data.pendingJob?.jobId : undefined).data;
+  const view = runView(data, starting, job, jobs, engineJob, telaJob);
   const error = refused !== undefined && refused !== data.generations.at(-1)?.error ? refused : undefined;
   return { view, running: view.state !== 'idle', starting, chained, error };
 }

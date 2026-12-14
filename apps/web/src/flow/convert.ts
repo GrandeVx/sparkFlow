@@ -61,13 +61,13 @@ const sortedKeys = (_key: string, value: unknown): unknown =>
 // per browser, see canvas/viewport.ts) are left out.
 export function docKey({ name, nodes, edges }: Flow): string {
   return JSON.stringify(
-    { name, nodes: nodes.map((node) => ({ ...node, generations: [], pendingJob: undefined, submitting: undefined })), edges },
+    { name, nodes: nodes.map((node) => ({ ...node, generations: [], pendingJob: undefined, submitting: undefined, draftSession: undefined })), edges },
     sortedKeys,
   );
 }
 
 // The fields of a node's data the runner owns: they never need a save.
-const runnerKeys: ReadonlySet<string> = new Set(['generations', 'pendingJob', 'submitting']);
+const runnerKeys: ReadonlySet<string> = new Set(['generations', 'pendingJob', 'submitting', 'draftSession']);
 const sameClientData = (a: NodeData, b: NodeData) => {
   if (a === b) return true;
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);

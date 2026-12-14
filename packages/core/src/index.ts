@@ -28,6 +28,7 @@ export * from './referenceRuns';
 export * from './stale';
 export * from './stats';
 export * from './studio';
+export * from './tela';
 export * from './timing';
 export * from './videoParams';
 export * from './videoSize';

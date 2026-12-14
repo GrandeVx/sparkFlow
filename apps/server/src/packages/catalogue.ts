@@ -1,9 +1,9 @@
 import type { LtxModels, PackageView } from '@spark-flow/core';
 
-// The ComfyUI model folder a file goes in, and the loader input that takes it.
+// The ComfyUI / Tela model folder a file goes in, and the loader input that takes it.
 export type ModelKind = 'diffusion_models' | 'text_encoders' | 'vae';
 export type PackageFile = {
-  role: keyof LtxModels;
+  role: keyof LtxModels | 'checkpoint';
   kind: ModelKind;
   // Where it is on Hugging Face: `revision` is a commit, so the content cannot change under us.
   repo: string;
@@ -27,6 +27,8 @@ const gguf = { repo: 'unsloth/LTX-2.5-GGUF', revision: 'ac3c540c6025903784336e99
 // An ungated mirror of the official repo with the same layout and VAEs; its text encoder differs from the official one.
 const mirror = { repo: 'comfyicu/LTX-2.5', revision: '1026e00f808dbd9601911479b22d65b760737dc8' };
 const uncensored = { repo: 'ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8', revision: '592aaa11f13a7e480169455aa885f58c42d89766' };
+const telaRepo = { repo: 'sfumato-ai/MiniMax-H3-INT4', revision: '7b3aca37f1a8447cf60e64108a0e6ae12a5cec2b' };
+const telaLicence = 'MiniMax-H3 Model License (INT4 quantization by Sfumato AI)';
 const vaes = (from: { repo: string; revision: string }, prefix = 'vae/'): PackageFile[] => [
   { ...from, role: 'video_vae_name', kind: 'vae', path: `${prefix}ltx-2.5-video-vae-bf16.safetensors`, size: 1_472_223_346, sha256: '847e14ca7f3355debca0cea4eaa24ac0fbcdf0061da054ac89ca638a869ddba3' },
   { ...from, role: 'audio_vae_name', kind: 'vae', path: `${prefix}ltx-2.5-audio-vae-bf16.safetensors`, size: 364_866_540, sha256: 'c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5' },
@@ -79,9 +81,69 @@ export const modelPackages: readonly ModelPackage[] = [
       { ...uncensored, role: 'audio_vae_name', kind: 'vae', path: 'split/vae/ltx25_uncensored_audio_vae.safetensors', size: 364_866_540, sha256: 'c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5' },
     ],
   },
+  {
+    id: 'tela-h3-fl2va-int4',
+    label: 'MiniMax-H3 FL2VA (INT4 W4A8)',
+    family: 'tela-h3',
+    variant: 'fl2va-int4',
+    needsToken: false,
+    licence: telaLicence,
+    repo: telaRepo.repo,
+    files: [
+      {
+        ...telaRepo,
+        role: 'checkpoint',
+        kind: 'diffusion_models',
+        path: 'dit/minimax-h3-fl2va-int4.safetensors',
+        size: 11_776_375_210,
+        sha256: '2ac9f51e2aa70aa4e2808fd0c8d3f8d45965a5b5bf2e2242728fb0bccee47153',
+      },
+    ],
+  },
+  {
+    id: 'tela-h3-ref2va-int4',
+    label: 'MiniMax-H3 Ref2VA (INT4 W4A8)',
+    family: 'tela-h3',
+    variant: 'ref2va-int4',
+    needsToken: false,
+    licence: telaLicence,
+    repo: telaRepo.repo,
+    files: [
+      {
+        ...telaRepo,
+        role: 'checkpoint',
+        kind: 'diffusion_models',
+        path: 'dit/minimax-h3-ref2va-int4.safetensors',
+        size: 11_773_628_456,
+        sha256: '158ea7d687b3d91a71a99eb6ebbac342b11a651d8c34481331be88ecac69d7ea',
+      },
+    ],
+  },
+  {
+    id: 'tela-h3-image-int4',
+    label: 'MiniMax-H3 Image (INT4 W4A8)',
+    family: 'tela-h3',
+    variant: 'image-int4',
+    needsToken: false,
+    licence: telaLicence,
+    repo: telaRepo.repo,
+    files: [
+      {
+        ...telaRepo,
+        role: 'checkpoint',
+        kind: 'diffusion_models',
+        path: 'dit/minimax-h3-image-int4.safetensors',
+        size: 11_785_306_586,
+        sha256: '4dadf4aaef6200671e774066249eaa2faf06aa3184bef11f913f4230930ffa05',
+      },
+    ],
+  },
 ];
 
 // The variant each family runs on until one is activated: the one installed before packages existed.
-export const defaultActive: Readonly<Record<ModelPackage['family'], string>> = { ltx25: 'ltx25-uncensored' };
+export const defaultActive: Readonly<Record<ModelPackage['family'], string>> = {
+  ltx25: 'ltx25-uncensored',
+  'tela-h3': 'tela-h3-fl2va-int4',
+};
 
 export const fileName = (file: PackageFile) => file.path.split('/').at(-1) ?? file.path;

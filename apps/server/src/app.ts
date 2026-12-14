@@ -3,6 +3,8 @@ import { Hono } from 'hono';
 import { studioRoutes } from './allowlist';
 import type { ComfyClient } from './engines/comfy';
 import { engineRoutes, type EngineService } from './engines/routes';
+import type { TelaRunner } from './engines/tela';
+import { telaRoutes } from './engines/telaRoutes';
 import { flowRoutes } from './flows/routes';
 import type { FlowStore } from './flows/store';
 import { requestGuard } from './guard';
@@ -39,6 +41,8 @@ type AppOptions = {
   llmServices?: Services<LlmProvider | EngineService>;
   // The video engines (LTX-2.5), listed and started at /app-api/engines.
   comfy?: ComfyClient;
+  // Native C++/CUDA Tela H3 runner, status and live job progress at /app-api/tela.
+  tela?: TelaRunner;
   // The built web app, served for every path that is not the API's; none in dev, where Vite serves it.
   webDir?: string | undefined;
   // Our own files (a mixed Composition, an engine's clip), served at /app-api/media/<name>, and what ffprobe says of
@@ -53,7 +57,7 @@ type AppOptions = {
   packages?: { packages: Packages; tokens: TokenStore };
 };
 
-export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, webDir, media, thumbs, stats, packages }: AppOptions): Hono {
+export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flows, library, llm, llmServices, comfy, tela, webDir, media, thumbs, stats, packages }: AppOptions): Hono {
   const app = new Hono();
   app.use(requestGuard(allowedHosts));
   app.get('/health', health(studioUrl, fetchFn));
@@ -64,6 +68,7 @@ export function createApp({ studioUrl, allowedHosts, fetch: fetchFn = fetch, flo
   }
   if (llm) app.route('/app-api/llm', llmRoutes(llm, llmServices));
   if (comfy && llmServices) app.route('/app-api/engines', engineRoutes(comfy, llmServices));
+  if (tela !== undefined) app.route('/app-api/tela', telaRoutes(tela));
   app.post('/app-api/memory/release', memoryRelease(studioUrl, fetchFn));
   if (media !== undefined) {
     app.get('/app-api/media/:name', mediaFiles(media.dir));

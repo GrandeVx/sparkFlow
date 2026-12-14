@@ -8,7 +8,9 @@ import { loadConfig } from './config';
 import { studioDownload } from './download';
 import { comfyClient } from './engines/comfy';
 import { engineService } from './engines/routes';
+import { createTelaRunner } from './engines/tela';
 import { createFlowStore } from './flows/store';
+import { createLatentStore } from './latents/store';
 import { createEntryStore } from './library/store';
 import { createWorkshop, entryNamed } from './library/workshop';
 import { llmClient, loadServices } from './llm/client';
@@ -79,9 +81,18 @@ function start() {
     const service = await services.view(engineService(engine), await comfy.reachable(engine));
     return service === undefined || service.state === 'stopped' || service.state === 'failed' ? null : `${engine.label} is ${service.state}: stop it first`;
   };
-  const packages = createPackages({ modelsDir: path.resolve(config.dataDir, 'models'), hub: { baseUrl: hfBaseUrl, fetch }, tokens, engineBusy });
+  const modelsDir = path.resolve(config.dataDir, 'models');
+  const latents = createLatentStore({ dir: path.join(config.dataDir, 'latents'), capBytes: config.latentCacheMaxMb * 1024 ** 2 });
+  const tela = createTelaRunner({
+    ...(config.telaBin === undefined ? {} : { binary: config.telaBin }),
+    ...(config.telaModelsDir === undefined ? {} : { modelsDir: config.telaModelsDir }),
+    packagesModelsDir: modelsDir,
+    mediaDir,
+    latents,
+  });
+  const packages = createPackages({ modelsDir, hub: { baseUrl: hfBaseUrl, fetch }, tokens, engineBusy });
   const ltxModels = (engineId: string) => packages.models(engineId);
-  const runner = createRunner({ recorded, store, studio, llm, comfy, ltxModels, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame, trim, ltxInput, ltxSound, ltxCut });
+  const runner = createRunner({ recorded, store, studio, llm, comfy, tela, latents, ltxModels, signal: shutdown.signal, studioBlocked, clearForRun, mix, discard: discarder(mediaDir), toStudio, frame, trim, ltxInput, ltxSound, ltxCut });
   const pictureRunner = createRunner({ recorded, store: pictures, studio, signal: shutdown.signal, studioBlocked, named: entryNamed });
   const library = {
     characters: createEntryStore(config.dataDir, 'characters', characterSchema),
@@ -118,7 +129,7 @@ function start() {
     stats.invalidate();
     void sweep();
   };
-  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmServices: services, comfy, media: { dir: mediaDir, run: media }, thumbs, stats, packages: { packages, tokens } });
+  const app = createApp({ ...config, flows: { store, runner, deleted }, library, llm, llmServices: services, comfy, tela, media: { dir: mediaDir, run: media }, thumbs, stats, packages: { packages, tokens } });
   return { config, app, runners: [runner, pictureRunner], sweep, packages };
 }
 

@@ -69,6 +69,7 @@ function keepRunnerFields(incoming: Flow, stored: Flow): { flow: Flow; dropped: 
           generations: old?.generations ?? [],
           pendingJob: old?.pendingJob,
           submitting: old?.submitting,
+          draftSession: old?.draftSession,
         };
       }),
     },

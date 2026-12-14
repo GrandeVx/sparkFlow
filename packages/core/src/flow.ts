@@ -10,6 +10,33 @@ import { runFactsSchema, runTimingSchema } from './timing';
 export { idSchema };
 const pointSchema = z.object({ x: z.number(), y: z.number() });
 
+export const refinedFromSchema = z.object({
+  draftId: idSchema,
+  resumeT: z.number().gt(0).lte(1),
+  targetQuant: z.enum(['w4a8', 'int8', 'bf16']),
+  steps: z.number().int().min(1),
+});
+export type RefinedFrom = z.infer<typeof refinedFromSchema>;
+
+export const draftSessionSchema = z.object({
+  id: idSchema,
+  state: z.enum(['drafting', 'awaiting_approval', 'refining', 'expired']),
+  draftQuant: z.enum(['w4a8', 'int8', 'bf16']),
+  seed: z.number().int(),
+  width: z.number().int(),
+  height: z.number().int(),
+  frames: z.number().int(),
+  shiftVideo: z.number(),
+  shiftAudio: z.number(),
+  audio: z.enum(['generate', 'none']).default('generate'),
+  prompt: z.string(),
+  previewClipPath: assetPathSchema.optional(),
+  latentBytes: z.number().int().nonnegative().default(0),
+  createdAt: isoSchema,
+  expiresAt: isoSchema,
+});
+export type DraftSession = z.infer<typeof draftSessionSchema>;
+
 export const generationSchema = z.object({
   id: idSchema,
   createdAt: isoSchema,
@@ -28,6 +55,8 @@ export const generationSchema = z.object({
   // How long it took and what it made (timing.ts); absent on generations from before they were recorded.
   timing: runTimingSchema.optional(),
   facts: runFactsSchema.optional(),
+  // Provenance when this take was refined from a Tela draft latent checkpoint.
+  refinedFrom: refinedFromSchema.optional(),
 });
 export type Generation = z.infer<typeof generationSchema>;
 
@@ -70,6 +99,8 @@ export const flowNodeSchema = z.object({
   selected: idSchema.optional(),
   pendingJob: pendingJobSchema.optional(),
   submitting: submittingSchema.optional(),
+  // Active Tela Draft -> Refine latent session (runner-owned, preserved across client saves).
+  draftSession: draftSessionSchema.optional(),
   // An Upload node's file.
   asset: mediaAssetSchema.optional(),
   // A Video node's looks (looks.ts), in the order they were added.

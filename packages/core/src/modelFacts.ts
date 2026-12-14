@@ -1,5 +1,5 @@
 import type { ModelGroupId } from './catalogue';
-import type { packageVariants } from './packages';
+import type { ltxVariants, telaVariants } from './packages';
 import type { Capabilities } from './studio';
 
 // The Models page's cards: what each model does, in our words. Hand-written: Studio and the LTX packages say whether
@@ -51,8 +51,9 @@ const ltx = image('ltx', 'mark');
 const ltxCan: Capability[] = ['t2v', 'i2v', 'a2v'];
 const ltxQuality = ['With sound', 'Up to 20 s', 'Up to 1280 × 704'];
 
-// The LTX-2.5 builds the package routes install (packages.ts), by variant.
-export type LtxVariant = (typeof packageVariants)[number];
+// The LTX-2.5 and Tela H3 builds the package routes install (packages.ts), by variant.
+export type LtxVariant = (typeof ltxVariants)[number];
+export type TelaVariant = (typeof telaVariants)[number];
 
 // By `<group>/<id>`: the Models page group and the model's id there (`ltx/<variant>` for the LTX builds).
 export const modelFacts: Readonly<Record<string, ModelFacts>> = {
@@ -70,6 +71,27 @@ export const modelFacts: Readonly<Record<string, ModelFacts>> = {
     image: h3,
     can: ['refs', 't2v'],
     quality: ['With sound'],
+  },
+  'tela/fl2va-int4': {
+    publisher: 'Sfumato · MiniMax',
+    description: 'Native C++/CUDA H3 FL2VA quantized to INT4 (W4A8): 11 GB weights, 42 GB peak RAM, 8-step Draft + x0 Latent Refine.',
+    image: h3,
+    can: ['t2v', 'i2v'],
+    quality: ['INT4 W4A8', 'With sound', 'Draft → Refine'],
+  },
+  'tela/ref2va-int4': {
+    publisher: 'Sfumato · MiniMax',
+    description: 'Native C++/CUDA H3 Ref2VA quantized to INT4 (W4A8): reference-steered video with stereo sound in 11 GB.',
+    image: h3,
+    can: ['refs', 't2v'],
+    quality: ['INT4 W4A8', 'With sound'],
+  },
+  'tela/image-int4': {
+    publisher: 'Sfumato · MiniMax',
+    description: 'Native C++/CUDA H3 Image quantized to INT4 (W4A8): high-resolution stills without ComfyUI.',
+    image: image('minimax-h3-image', 'cover'),
+    can: ['t2i', 'refs'],
+    quality: ['INT4 W4A8', 'Up to 2K'],
   },
   'ltx/official': {
     publisher: 'Lightricks',
@@ -123,13 +145,13 @@ export const modelFacts: Readonly<Record<string, ModelFacts>> = {
   'llm/qwen38': { publisher: 'Qwen · Alibaba', description: 'The local assistant that writes prompts and reads pictures.', image: image('qwen38', 'mark'), can: ['chat'], quality: ['FP4'] },
 };
 
-export const factsOf = (group: ModelGroupId | 'ltx', id: string): ModelFacts | undefined => modelFacts[`${group}/${id}`];
+export const factsOf = (group: ModelGroupId | 'ltx' | 'tela', id: string): ModelFacts | undefined => modelFacts[`${group}/${id}`];
 
 const sizeText = ([width, height]: readonly [number, number]) => `Up to ${width} × ${height}`;
 const lengthText = (seconds: number) => (seconds >= 60 && seconds % 60 === 0 ? `Up to ${seconds / 60} min` : `Up to ${seconds} s`);
 
 // What Studio tells of a model that a card shows as a chip.
-function derived(group: ModelGroupId | 'ltx', id: string, caps: Capabilities | undefined, vision: boolean): { can: Capability[]; quality: string[] } {
+function derived(group: ModelGroupId | 'ltx' | 'tela', id: string, caps: Capabilities | undefined, vision: boolean): { can: Capability[]; quality: string[] } {
   if (caps === undefined) return { can: vision ? ['vision'] : [], quality: [] };
   const { state } = caps;
   if (group === 'image') return { can: caps.edit.models.some((one) => one.id === id) ? ['edit'] : [], quality: [] };
@@ -153,7 +175,7 @@ function derived(group: ModelGroupId | 'ltx', id: string, caps: Capabilities | u
 // A card's chips, at most `max`: what it can make, in `capabilityLabels`' order, then what it reaches (ours, then
 // Studio's). `vision`: an
 // LLM that reads pictures.
-export function modelChips(group: ModelGroupId | 'ltx', id: string, caps: Capabilities | undefined, { vision = false, max = 5 } = {}): string[] {
+export function modelChips(group: ModelGroupId | 'ltx' | 'tela', id: string, caps: Capabilities | undefined, { vision = false, max = 5 } = {}): string[] {
   const facts = factsOf(group, id);
   const more = derived(group, id, caps, vision);
   const can = new Set([...(facts?.can ?? []), ...more.can]);

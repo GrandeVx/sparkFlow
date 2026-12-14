@@ -1,4 +1,14 @@
-import { upscaleMethods, type Capabilities, type Catalogue, type LlmProviderView, type ParamSpec, type VideoEngineView } from '@spark-flow/core';
+import {
+  TELA_IMAGE_ENGINE,
+  TELA_VIDEO_ENGINE,
+  upscaleMethods,
+  type Capabilities,
+  type Catalogue,
+  type LlmProviderView,
+  type ParamSpec,
+  type TelaStatus,
+  type VideoEngineView,
+} from '@spark-flow/core';
 
 // The model pickers of Music and LLM nodes: Studio's song engines and the server's LLMs. Those that cannot run now
 // are listed, marked, and cannot be picked.
@@ -69,4 +79,26 @@ export function withEngines(studio: Catalogue | null, engines: readonly VideoEng
   });
   const all = [...(studio?.entries ?? []), ...entries];
   return { param: 'quality', entries: all, tags: [...new Set(all.flatMap((entry) => entry.tags))] };
+}
+
+// Appends the native C++/CUDA Tela H3 engine to the Video or Image model picker.
+export function withTela(catalogue: Catalogue | null, kind: 'video' | 'image', status: TelaStatus | null | undefined): Catalogue | null {
+  const param = kind === 'video' ? 'quality' : 'image_model';
+  const id = kind === 'video' ? TELA_VIDEO_ENGINE : TELA_IMAGE_ENGINE;
+  const label = kind === 'video' ? 'H3 Tela (Native)' : 'H3 Image (Tela INT4)';
+  const note =
+    kind === 'video'
+      ? 'Direct C++/CUDA MiniMax-H3 (no ComfyUI): INT4 W4A8 / INT8 / BF16 with 8-step Draft → x0 Latent Refine.'
+      : 'Direct C++/CUDA MiniMax-H3 Image (no ComfyUI): INT4 W4A8 / INT8 / BF16.';
+  const entry = {
+    id,
+    label,
+    note,
+    available: true,
+    installed: status?.available === true,
+    ...(status && !status.available && status.why ? { why: status.why } : {}),
+    tags: ['Tela Native', 'INT4 W4A8', ...(status?.available ? ['Installed'] : [])],
+  };
+  const all = [entry, ...(catalogue?.entries ?? [])];
+  return { param, entries: all, tags: [...new Set(all.flatMap((e) => e.tags))] };
 }

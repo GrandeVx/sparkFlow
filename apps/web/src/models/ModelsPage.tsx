@@ -1,4 +1,4 @@
-import { modelGroups, packageVariants } from '@spark-flow/core';
+import { ltxVariants, modelGroups } from '@spark-flow/core';
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { useStudioInstall } from '../api/install';
@@ -8,6 +8,7 @@ import { PageTitle } from '../shell/Shell';
 import { StatsLink } from '../stats/StatsLink';
 import { LtxSection } from './LtxSection';
 import { StudioCard } from './StudioCard';
+import { TelaSection } from './TelaSection';
 import { tabCounts, tabs, type TabId } from './tabs';
 import { TopBar } from './TopBar';
 
@@ -76,9 +77,11 @@ export function ModelsPage() {
     <>
       <PageTitle aside={<span className="pb-2"><StatsLink /></span>}>Models</PageTitle>
       <TopBar free={freeGb} total={storage?.total_gb ?? undefined} page={official?.repo ? `https://huggingface.co/${official.repo}` : lightricks} />
-      <Tabs active={active} counts={tabCounts(groups ?? [], { video: packageVariants.length })} onChange={setActive} />
+      <Tabs active={active} counts={tabCounts(groups ?? [], { video: ltxVariants.length + 2, image: 1 })} onChange={setActive} />
       <div role="tabpanel" id="models-panel" aria-labelledby={`models-tab-${active}`} className="flex flex-col gap-10">
+        {active === 'video' && <TelaSection kind="video" freeGb={freeGb} />}
         {active === 'video' && <LtxSection tokenSet={tokenSet} freeGb={freeGb} />}
+        {active === 'image' && <TelaSection kind="image" freeGb={freeGb} />}
         {error && <p className="text-[13px] text-danger">Could not read Studio’s catalogue: {error.message}</p>}
         {!groups && !error && <p className="text-sm text-fg-subtle">Reading Studio’s catalogue…</p>}
         {groups && shown.length === 0 && active !== 'video' && <p className="text-sm text-fg-subtle">Studio has no models of this kind.</p>}

@@ -3,8 +3,10 @@ import { idSchema } from './ids';
 
 // A model package the server downloads from Hugging Face for a video engine: one variant of a family of weights
 // (apps/server packages/). The engine whose id is the family runs on its active variant.
-export const packageFamilies = ['ltx25'] as const;
-export const packageVariants = ['official', 'community', 'uncensored'] as const;
+export const packageFamilies = ['ltx25', 'tela-h3'] as const;
+export const ltxVariants = ['official', 'community', 'uncensored'] as const;
+export const telaVariants = ['fl2va-int4', 'ref2va-int4', 'image-int4'] as const;
+export const packageVariants = [...ltxVariants, ...telaVariants] as const;
 export const packageStates = ['installed', 'not-installed', 'installing', 'failed'] as const;
 
 // `GET /app-api/packages`: each package, where its install is, and whether its engine uses it (`active`).

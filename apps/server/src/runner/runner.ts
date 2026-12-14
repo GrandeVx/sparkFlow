@@ -4,27 +4,35 @@ import {
   buildLlmRequest,
   buildLtxRequest,
   buildRequest,
+  buildTelaImageRequest,
+  buildTelaRefineRequest,
+  buildTelaVideoRequest,
   buildTrimRequest,
   composeBody,
   givesOnly,
   inputsHash,
+  isTelaImageNode,
+  isTelaVideoNode,
   limiter,
   lipSyncOn,
   ltxParamsSchema,
   resolveInputs,
   runFacts,
   runInputs,
+  telaParamsSchema,
   timingOf,
   type Built,
   type Capabilities,
   type FactsContext,
   type ComposeBody,
+  type DraftSession,
   type Flow,
   type FlowNode,
   type Generation,
   type InputProblem,
   type PendingJob,
   type Submitting,
+  type TelaRefineBody,
   type VideoEngine,
   videoEngineOf,
   type LtxModels,
@@ -33,7 +41,9 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ComfyClient } from '../engines/comfy';
+import type { TelaRunner } from '../engines/tela';
 import type { FlowStore } from '../flows/store';
+import type { LatentStore } from '../latents/store';
 import type { LlmClient } from '../llm/client';
 import { submitTimeout, type StudioClient } from '../studio-client';
 import { activeChain, createChains } from './chain';
@@ -56,6 +66,10 @@ export type Runner = {
   runFrom(flowId: string, nodeId: string): Promise<RunnerResult>;
   // Cancels the node's run; for a node of a running chain, the chain.
   cancel(flowId: string, nodeId: string): Promise<RunnerResult>;
+  // Tela Draft -> Refine actions.
+  approveDraft(flowId: string, nodeId: string): Promise<{ status: ContentfulStatusCode; body: Flow | { error: string } }>;
+  refineDraft(flowId: string, nodeId: string, body: TelaRefineBody): Promise<RunnerResult>;
+  discardDraft(flowId: string, nodeId: string): Promise<{ status: 204 } | { status: ContentfulStatusCode; body: { error: string } }>;
   // Picks up every pendingJob, submitting marker and running chain in the stored flows; call once on start.
   reattach(): Promise<void>;
   // Cancels the Studio jobs of nodes a save or a delete removed.
@@ -75,6 +89,9 @@ type RunnerOptions = {
   llm?: LlmClient;
   // The video engines of ours (LTX-2.5); absent, a Video node runs on Studio only.
   comfy?: ComfyClient;
+  // Native C++/CUDA Tela H3 runner and its x0 latent checkpoint store.
+  tela?: TelaRunner;
+  latents?: LatentStore;
   pollMs?: number;
   // A job without a result after this long is recorded as an error, and cancelled in Studio.
   maxPendingMs?: number;
@@ -137,6 +154,8 @@ export function createRunner({
   studio,
   llm,
   comfy,
+  tela,
+  latents,
   pollMs = 1500,
   maxPendingMs = 24 * 60 * 60 * 1000,
   lookupForMs = submitTimeout + 30_000,
@@ -347,6 +366,108 @@ export function createRunner({
 
   // Stills taken from clips (frame.ts).
   const frames = frameRuns({ extract: frame, record, once, signal });
+  // Active Tela runs, by jobId: aborting cancels the child process.
+  const telaRunning = new Map<string, AbortController>();
+
+  function runTelaJob(
+    flowId: string,
+    nodeId: string,
+    pending: PendingJob,
+    opts: { saveX0Path?: string; resumeX0Path?: string; keepDraft?: boolean },
+  ): void {
+    once(pending.jobId, async () => {
+      if (tela === undefined) {
+        await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'error', [], 'Tela engine is not configured on the server'));
+        return;
+      }
+      const parsed = telaParamsSchema.safeParse(pending.request.params);
+      if (!parsed.success) {
+        await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'error', [], 'Invalid Tela request parameters'));
+        return;
+      }
+      const params = parsed.data;
+      const controller = new AbortController();
+      telaRunning.set(pending.jobId, controller);
+      const startedAt = now();
+      try {
+        const result = await tela.render(pending.jobId, params, {
+          ...(opts.saveX0Path === undefined ? {} : { saveX0Path: opts.saveX0Path }),
+          ...(opts.resumeX0Path === undefined ? {} : { resumeX0Path: opts.resumeX0Path }),
+          signal: signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]),
+        });
+        if (signal?.aborted === true) return;
+        const assetType = params.mode === 'image' ? 'image' : 'video';
+        const gen: Generation = {
+          ...generation(pending.jobId, pending.request, 'ok', [{ type: assetType, path: result.mediaPath }]),
+          timing: timingOf({ queuedAt: pending.submittedAt, startedAt, finishedAt: now(), workMs: result.durationMs }),
+          ...(params.refine !== undefined
+            ? {
+                refinedFrom: {
+                  draftId: params.refine.draftId,
+                  resumeT: params.refine.resumeT,
+                  targetQuant: params.refine.targetQuant,
+                  steps: Math.max(1, Math.round(params.refine.resumeT * params.steps)),
+                },
+              }
+            : {}),
+        };
+        await record(flowId, nodeId, pending, gen);
+        if (params.draft && params.draftId !== undefined) {
+          await setNode(flowId, nodeId, (node) =>
+            node.draftSession !== undefined && node.draftSession.id === params.draftId
+              ? {
+                  ...node,
+                  draftSession: {
+                    ...node.draftSession,
+                    state: 'awaiting_approval',
+                    previewClipPath: result.mediaPath,
+                    latentBytes: result.latentBytes,
+                  },
+                }
+              : node,
+          );
+        } else if (params.refine !== undefined && !opts.keepDraft) {
+          await latents?.remove(params.refine.draftId).catch(() => undefined);
+          await setNode(flowId, nodeId, (node) =>
+            node.draftSession?.id === params.refine?.draftId ? { ...node, draftSession: undefined } : node,
+          );
+        } else if (params.refine !== undefined) {
+          await setNode(flowId, nodeId, (node) =>
+            node.draftSession !== undefined && node.draftSession.id === params.refine?.draftId
+              ? { ...node, draftSession: { ...node.draftSession, state: 'awaiting_approval' } }
+              : node,
+          );
+        }
+      } catch (error) {
+        if (signal?.aborted === true) return;
+        const cancelled = controller.signal.aborted;
+        if (!cancelled) console.error(`[runner] Tela job ${pending.jobId} failed:`, error);
+        await record(
+          flowId,
+          nodeId,
+          pending,
+          cancelled
+            ? generation(pending.jobId, pending.request, 'cancelled')
+            : generation(pending.jobId, pending.request, 'error', [], errorText(error)),
+        );
+        if (params.draft && params.draftId !== undefined) {
+          await latents?.remove(params.draftId).catch(() => undefined);
+          await setNode(flowId, nodeId, (node) =>
+            node.draftSession?.id === params.draftId ? { ...node, draftSession: undefined } : node,
+          );
+        } else if (params.refine !== undefined) {
+          await setNode(flowId, nodeId, (node) =>
+            node.draftSession !== undefined && node.draftSession.id === params.refine?.draftId
+              ? { ...node, draftSession: { ...node.draftSession, state: 'awaiting_approval' } }
+              : node,
+          );
+        }
+      } finally {
+        telaRunning.delete(pending.jobId);
+      }
+    });
+  }
+
   // Parts cut from clips and sounds (trim.ts).
   const trims = trimRuns({ trim, record, once, signal });
 
@@ -356,7 +477,10 @@ export function createRunner({
     else if (pending.request.target === 'frame') frames.follow(flowId, nodeId, pending);
     else if (pending.request.target === 'trim') trims.follow(flowId, nodeId, pending);
     else if (pending.request.target === 'ltx') followLtx(flowId, nodeId, pending);
-    else track(flowId, nodeId, pending);
+    else if (pending.request.target === 'tela') {
+      // A Tela process from before a server restart is gone; clear the stale pendingJob cleanly.
+      void record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'cancelled'));
+    } else track(flowId, nodeId, pending);
   };
 
   // Turns the marker into a pendingJob for `jobId`; cancels the job if the node is gone or the write fails.
@@ -584,6 +708,79 @@ export function createRunner({
     return { status: 202, body: { job: pending.jobId } };
   }
 
+  // Native C++/CUDA Tela H3 run (Video Draft/Full or Image): releases Studio idle memory first, prepares x0 latent
+  // checkpoint when in Draft mode, and runs the patched `h3` binary directly without ComfyUI.
+  async function startTela(flow: Flow, nodeId: string, chainId: string | undefined): Promise<RunnerResult> {
+    if (tela === undefined) return fail(503, 'Tela engine is not configured on the server');
+    const { node, inputs, problems } = runInputs(flow, nodeId);
+    if (node === undefined) return fail(404, 'No such flow or node');
+    if (problems.length > 0) return refusal(problems);
+    const own = node.params['seed'];
+    const seeded = own === undefined || own === '' ? { ...node, params: { ...node.params, seed: seed() } } : node;
+    const isVideo = seeded.type === 'video';
+    const isDraft = isVideo && seeded.params['tela_mode'] !== 'full';
+    const draftId = isDraft ? `draft-${randomBytes(6).toString('hex')}` : undefined;
+    const built = isVideo ? buildTelaVideoRequest(seeded, inputs, draftId) : buildTelaImageRequest(seeded, inputs);
+    if (!built.ok) return fail(400, built.errors.join('; '));
+    const status = await tela.detect();
+    if (!status.available) return fail(503, status.why ?? 'Tela engine is not available on this host');
+    const refused = await clearForRun('tela-h3');
+    if (refused !== null) return fail(refused.status, refused.error);
+
+    let saveX0Path: string | undefined;
+    let draftSession: DraftSession | undefined;
+    if (isDraft && draftId !== undefined) {
+      if (latents === undefined) return fail(503, 'Latent store is not configured on the server');
+      const prep = await latents.prepare(draftId);
+      if (!prep.ok) return fail(prep.status, prep.error);
+      saveX0Path = prep.file;
+      const parsed = telaParamsSchema.parse(built.request.params);
+      const createdAt = now();
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      draftSession = {
+        id: draftId,
+        state: 'drafting',
+        draftQuant: parsed.quant,
+        seed: parsed.seed,
+        width: parsed.width,
+        height: parsed.height,
+        frames: parsed.frames,
+        shiftVideo: parsed.shiftVideo,
+        shiftAudio: parsed.shiftAudio,
+        audio: parsed.audio,
+        prompt: parsed.prompt,
+        latentBytes: 0,
+        createdAt,
+        expiresAt,
+      };
+    }
+
+    const oldDraftId = node.draftSession?.id;
+    const pending: PendingJob = {
+      jobId: `tela-${randomUUID()}`,
+      request: built.request,
+      submittedAt: now(),
+      inputsHash: inputsHash(flow, nodeId),
+      ...(chainId === undefined ? {} : { chain: chainId }),
+    };
+    const claimed = await store.update(flow.id, (current) =>
+      withNode(current, nodeId, (one) =>
+        claimable(current, one, chainId)
+          ? { ...one, pendingJob: pending, ...(draftSession === undefined ? {} : { draftSession }) }
+          : one,
+      ),
+    );
+    if (nodeIn(claimed, nodeId)?.pendingJob?.jobId !== pending.jobId) {
+      if (draftId !== undefined) await latents?.remove(draftId).catch(() => undefined);
+      return busy(claimed, nodeId);
+    }
+    if (oldDraftId !== undefined && oldDraftId !== draftId && isDraft) {
+      await latents?.remove(oldDraftId).catch(() => undefined);
+    }
+    runTelaJob(flow.id, nodeId, pending, { ...(saveX0Path === undefined ? {} : { saveX0Path }) });
+    return { status: 202, body: { job: pending.jobId } };
+  }
+
   // `chainId`: the chain this run is a step of; without one, a node of a running chain is refused.
   async function start(flowId: string, nodeId: string, chainId?: string): Promise<RunnerResult> {
     const flow = await store.get(flowId);
@@ -593,6 +790,9 @@ export function createRunner({
     if (!claimable(flow, stored, chainId)) return busy(flow, nodeId);
     if (stored.type === 'llm') return startLlm(flow, nodeId, chainId);
     if (stored.type === 'frame' || stored.type === 'trim') return startOwn(flow, nodeId, chainId, stored.type);
+    if ((stored.type === 'video' && isTelaVideoNode(stored.params)) || (stored.type === 'image' && isTelaImageNode(stored.params))) {
+      return startTela(flow, nodeId, chainId);
+    }
     const engine = stored.type === 'video' ? videoEngineOf(stored.params, comfy?.engines) : undefined;
     if (engine !== undefined) return startLtx(flow, nodeId, chainId, engine);
     const caps = await studio.capabilities().catch((error: unknown) => {
@@ -684,6 +884,12 @@ export function createRunner({
       if (!(pending.request.target === 'frame' ? frames : trims).stop(pending.jobId)) await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'cancelled'));
       return { status: 202, body: { job: pending.jobId } };
     }
+    if (pending.request.target === 'tela') {
+      const running = telaRunning.get(pending.jobId);
+      if (running === undefined) await record(flowId, nodeId, pending, generation(pending.jobId, pending.request, 'cancelled'));
+      else running.abort();
+      return { status: 202, body: { job: pending.jobId } };
+    }
     if (pending.request.target === 'ltx') {
       // Followed first: a cancel ComfyUI confirms is recorded on the node; one it could not make leaves the run followed.
       followLtx(flowId, nodeId, pending);
@@ -739,6 +945,77 @@ export function createRunner({
         return chain === undefined ? cancelNode(flowId, nodeId) : chains.cancel(flowId, chain);
       }),
 
+    async approveDraft(flowId, nodeId) {
+      const flow = await store.get(flowId);
+      const node = nodeIn(flow, nodeId);
+      if (flow === null || node === undefined) return { status: 404, body: { error: 'No such flow or node' } };
+      const draft = node.draftSession;
+      if (draft === undefined) return { status: 404, body: { error: 'No active draft session on this node' } };
+      if (draft.state === 'drafting' || draft.state === 'refining') {
+        return { status: 409, body: { error: 'Cannot approve while a draft or refine run is in progress' } };
+      }
+      await latents?.remove(draft.id).catch(() => undefined);
+      const updated = await store.update(flowId, (current) =>
+        withNode(current, nodeId, (one) => ({ ...one, draftSession: undefined })),
+      );
+      return updated === null ? { status: 404, body: { error: 'No such flow' } } : { status: 200, body: updated };
+    },
+
+    refineDraft: (flowId, nodeId, body) =>
+      guarded(`refining draft ${flowId}/${nodeId}`, async () => {
+        if (tela === undefined || latents === undefined) return fail(503, 'Tela engine is not configured on the server');
+        const flow = await store.get(flowId);
+        const node = nodeIn(flow, nodeId);
+        if (flow === null || node === undefined) return fail(404, 'No such flow or node');
+        if (!claimable(flow, node, undefined)) return busy(flow, nodeId);
+        const draft = node.draftSession;
+        if (draft === undefined || draft.id !== body.draftId) return fail(404, 'No matching draft session on this node');
+        if (draft.state !== 'awaiting_approval') return fail(409, `Draft is currently ${draft.state}`);
+        const x0Path = latents.fileOf(draft.id);
+        if (x0Path === null || (await latents.sizeOf(draft.id)) === 0) {
+          await setNode(flowId, nodeId, (one) =>
+            one.draftSession?.id === draft.id ? { ...one, draftSession: { ...one.draftSession, state: 'expired' } } : one,
+          );
+          return fail(410, 'Draft latent checkpoint is no longer on disk');
+        }
+        const status = await tela.detect();
+        if (!status.available) return fail(503, status.why ?? 'Tela engine is not available on this host');
+        const refused = await clearForRun('tela-h3');
+        if (refused !== null) return fail(refused.status, refused.error);
+
+        const request = buildTelaRefineRequest(draft, body);
+        const pending: PendingJob = {
+          jobId: `tela-refine-${randomUUID()}`,
+          request,
+          submittedAt: now(),
+          inputsHash: inputsHash(flow, nodeId),
+        };
+        const claimed = await store.update(flow.id, (current) =>
+          withNode(current, nodeId, (one) =>
+            claimable(current, one, undefined) && one.draftSession?.id === draft.id
+              ? { ...one, pendingJob: pending, draftSession: { ...one.draftSession, state: 'refining' } }
+              : one,
+          ),
+        );
+        if (nodeIn(claimed, nodeId)?.pendingJob?.jobId !== pending.jobId) return busy(claimed, nodeId);
+        runTelaJob(flow.id, nodeId, pending, { resumeX0Path: x0Path, ...(body.keepDraft ? { keepDraft: true } : {}) });
+        return { status: 202, body: { job: pending.jobId } };
+      }),
+
+    async discardDraft(flowId, nodeId) {
+      const flow = await store.get(flowId);
+      const node = nodeIn(flow, nodeId);
+      if (flow === null || node === undefined) return { status: 404, body: { error: 'No such flow or node' } };
+      const draft = node.draftSession;
+      if (draft === undefined) return { status: 204 };
+      if (draft.state === 'drafting' || draft.state === 'refining') {
+        return { status: 409, body: { error: 'Cancel the active run before discarding the draft' } };
+      }
+      await latents?.remove(draft.id).catch(() => undefined);
+      await store.update(flowId, (current) => withNode(current, nodeId, (one) => ({ ...one, draftSession: undefined })));
+      return { status: 204 };
+    },
+
     async reattach() {
       for (const { id } of await store.list()) {
         const flow = await store.get(id);
@@ -771,6 +1048,14 @@ export function createRunner({
             await ltx?.cancel(node.pendingJob);
             continue;
           }
+          if (node.pendingJob?.request.target === 'tela') {
+            telaRunning.get(node.pendingJob.jobId)?.abort();
+            if (node.draftSession !== undefined) await latents?.remove(node.draftSession.id).catch(() => undefined);
+            continue;
+          }
+          if (node.draftSession !== undefined) {
+            await latents?.remove(node.draftSession.id).catch(() => undefined);
+          }
           const jobId =
             node.pendingJob?.jobId ?? (title === undefined ? undefined : (await studio.jobs()).find((job) => job.title === title)?.id);
           if (jobId !== undefined) await cancelQuietly(jobId, 'its node was removed');
@@ -791,7 +1076,7 @@ export function createRunner({
       for (const { id } of await store.list()) {
         const flow = await store.get(id);
         const studioRun = flow?.nodes.some(
-          (node) => node.submitting !== undefined || (node.pendingJob !== undefined && !['llm', 'ltx', 'frame', 'trim'].includes(node.pendingJob.request.target ?? '') && node.pendingJob.mixing === undefined),
+          (node) => node.submitting !== undefined || (node.pendingJob !== undefined && !['llm', 'ltx', 'tela', 'frame', 'trim'].includes(node.pendingJob.request.target ?? '') && node.pendingJob.mixing === undefined),
         );
         if (flow && (studioRun || (chains && flow.chain?.status === 'running'))) {
           return `${named(flow)} has ${studioRun ? 'a run in Studio' : 'a "Run from here" in progress'}`;

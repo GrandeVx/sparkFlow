@@ -3,6 +3,8 @@ import {
   editModelNotice,
   engineSteps,
   estimateBody,
+  isTelaImageNode,
+  isTelaVideoNode,
   lookProblems,
   lipSyncOn,
   lookRecipes,
@@ -17,6 +19,8 @@ import {
   promptPort,
   runFacts,
   sizeNote,
+  telaImageOptions,
+  telaVideoOptions,
   videoEngineOf,
   type FlowNode,
   type MediaAsset,
@@ -24,6 +28,7 @@ import {
 import type { NodeProps } from '@xyflow/react';
 import { MicVocal, Volume2, VolumeX } from 'lucide-react';
 import { useCapabilities, useDiscover, useEstimate, useVideoEngines } from '../api/studio';
+import { useTelaStatus } from '../api/tela';
 import { nodeCatalog } from '../canvas/catalog';
 import { useCanvas } from '../canvas/store';
 import type { CanvasNode } from '../flow/convert';
@@ -34,7 +39,8 @@ import { useRuns } from '../run/runs';
 import { NodeEstimate } from '../stats/NodeEstimate';
 import { nodeFacts } from '../stats/nodeFacts';
 import { Tooltip } from '../ui/Tooltip';
-import { upscaleCatalogue, withEngines } from './catalogues';
+import { upscaleCatalogue, withEngines, withTela } from './catalogues';
+import { DraftReviewPanel } from './DraftReviewPanel';
 import { History } from './History';
 import { InputThumbs } from './InputThumbs';
 import { mediaInputs, textInputs } from './layout';
@@ -57,7 +63,11 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const caps = useCapabilities();
   const discover = useDiscover();
   const engines = useVideoEngines();
-  const engine = type === 'video' ? videoEngineOf(data.params, engines) : undefined;
+  const telaStatus = useTelaStatus().data;
+  const isTelaVideo = type === 'video' && isTelaVideoNode(data.params);
+  const isTelaImage = type === 'image' && isTelaImageNode(data.params);
+  const isTela = isTelaVideo || isTelaImage;
+  const engine = type === 'video' && !isTelaVideo ? videoEngineOf(data.params, engines) : undefined;
   const control = useServiceControl(engine, true);
   // An Image node with pictures connected runs as an edit, which offers other params.
   const editing = useCanvas((state) => type === 'image' && state.edges.some((e) => e.target === id && e.targetHandle === 'images'));
@@ -79,10 +89,19 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const run = useNodeRun(id, data);
   const updateNode = useCanvas((state) => state.updateNode);
 
-  const options = engine ? ltxOptions(engine, data.params, count('refAudios') > 0) : caps ? nodeOptions(type, caps, editing, data.params) : undefined;
+  const options = isTelaVideo
+    ? telaVideoOptions(data.params)
+    : isTelaImage
+      ? telaImageOptions()
+      : engine
+        ? ltxOptions(engine, data.params, count('refAudios') > 0)
+        : caps
+          ? nodeOptions(type, caps, editing, data.params)
+          : undefined;
   const specs = options?.params ?? {};
   const studioCatalogue = caps ? (type === 'upscale' ? upscaleCatalogue(caps) : modelCatalogue(type, caps, discover, editing)) : null;
-  const catalogue = type === 'video' && engines ? withEngines(studioCatalogue, engines) : studioCatalogue;
+  const withLtx = type === 'video' && engines ? withEngines(studioCatalogue, engines) : studioCatalogue;
+  const catalogue = type === 'video' || type === 'image' ? withTela(withLtx, type, telaStatus) : withLtx;
   const param = modelParam[type];
   const modelSpec = param === undefined ? undefined : specs[param];
   const modelValue = param && modelSpec ? paramValue(data.params, param, modelSpec) : null;
@@ -111,7 +130,14 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   const { steps, ...ranges } = options?.ranges ?? {};
   // Quiet lines under the prompt: why an edit runs another model, what the looks need; on an engine of ours, what it
   // cannot use.
-  const notices = engine
+  const notices = isTela
+    ? [
+        ...(telaStatus && !telaStatus.available && telaStatus.why ? [telaStatus.why] : []),
+        ...(shown?.refinedFrom
+          ? [`Refined from draft · t*=${shown.refinedFrom.resumeT} · ${shown.refinedFrom.targetQuant.toUpperCase()} (${shown.refinedFrom.steps} steps)`]
+          : []),
+      ]
+    : engine
     ? [
         ...ltxProblems(engine.label, ports, looks.length),
         ...(lipSync ? [`Lip sync starts the clip on the first sound and adds to the prompt: "${ltxLipSyncLine}"`] : []),
@@ -126,7 +152,7 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
     : [];
   // Studio's time for the clip, when it measured one for such a clip (a named size, no passes set, no looks).
   const refMedia = count('refVideos', 'refAudios') > 0;
-  const seconds = useEstimate(caps && type === 'video' && !engine ? estimateBody(caps, node, { first: count('first') > 0, references, media: refMedia }) : null);
+  const seconds = useEstimate(caps && type === 'video' && !engine && !isTela ? estimateBody(caps, node, { first: count('first') > 0, references, media: refMedia }) : null);
   // Our own run times, where Studio gives no time.
   const presets = caps && Object.fromEntries(Object.entries(caps.state.presets).map(([key, preset]) => [key, preset.size]));
   const clip = made && { ...runFacts(made.request, { presets }), ...made.facts };
@@ -139,10 +165,10 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
 
   const bar = (
     <ParamsBar id={id} params={data.params} specs={specs} catalogue={catalogue} asset={run.running ? undefined : media}>
-      {steps && (engine || caps) && (
-        <LengthControl id={id} params={data.params} spec={engine || !caps ? steps : { ...steps, default: engineSteps(caps, data.params, references > 0) }} name="steps" label="Steps" unit="steps" />
+      {steps && (isTela || engine || caps) && (
+        <LengthControl id={id} params={data.params} spec={isTela || engine || !caps ? steps : { ...steps, default: engineSteps(caps, data.params, references > 0) }} name="steps" label="Steps" unit="steps" />
       )}
-      {type === 'video' && !engine && <LooksPicker id={id} looks={looks} recipes={recipes} />}
+      {type === 'video' && !engine && !isTela && <LooksPicker id={id} looks={looks} recipes={recipes} />}
       {typeof seconds === 'number' ? (
         <span className="px-2 text-[13px] text-fg-subtle">about {Math.max(1, Math.round(seconds / 60))} min</span>
       ) : (
@@ -193,7 +219,7 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
   );
 
   return (
-    <NodeFrame id={id} type={type} name={data.name} selected={selected} model={engine?.label ?? ((caps && type === 'video' && clipEngine(caps, data.params, references > 0)) || model)} bar={bar}>
+    <NodeFrame id={id} type={type} name={data.name} selected={selected} model={isTela ? model : engine?.label ?? ((caps && type === 'video' && clipEngine(caps, data.params, references > 0)) || model)} bar={bar}>
       <div className="relative">
         <div className={`relative ${mediaClip()}`}>
           {run.running && run.view.state !== 'idle' ? <RunProgress view={run.view} behind={still} /> : still}
@@ -203,6 +229,7 @@ export function GenerateNode({ id, type, data, selected }: NodeProps<CanvasNode>
         <MediaInputs nodeId={id} ports={mediaInputs(type)} />
         <OutputPort nodeId={id} type={outputType(node)} />
       </div>
+      {!run.running && data.draftSession?.state === 'awaiting_approval' && <DraftReviewPanel nodeId={id} draft={data.draftSession} />}
       {engine && <ServiceStrip label={engine.label} service={engine.service} control={control} />}
       <div className={`relative flex items-end gap-3 p-3.5 pl-4 ${engine ? 'border-t border-line' : ''}`}>
         {promptPort[type] === undefined ? (

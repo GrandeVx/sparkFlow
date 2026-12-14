@@ -1,5 +1,6 @@
 import type { EngineJob, FlowNode, StudioJobList, StudioJobView } from '@spark-flow/core';
 import { fileUrl } from '../api/studio';
+import type { TelaJobView } from '../api/tela';
 
 export type RunView =
   | { state: 'idle' }
@@ -29,9 +30,16 @@ export function runView(
   job: StudioJobView | undefined,
   jobs: StudioJobList,
   engine?: EngineJob,
+  tela?: TelaJobView | null,
 ): RunView {
   const id = node.pendingJob?.jobId;
   if (id === undefined) return starting || node.submitting !== undefined ? { state: 'starting' } : { state: 'idle' };
+  if (node.pendingJob?.request.target === 'tela') {
+    if (tela?.state === 'running') {
+      return { state: 'running', stage: tela.stage, at: tela.at, of: tela.of, preview: null };
+    }
+    return { state: 'running', stage: 'running Tela', at: 0, of: 0, preview: null };
+  }
   // The engine tells no steps: a running clip shows only that it renders.
   if (node.pendingJob?.request.target === 'ltx') {
     if (engine?.state === 'queued') return { state: 'queued', ahead: engine.ahead };

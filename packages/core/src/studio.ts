@@ -178,7 +178,7 @@ export type Capabilities = z.infer<typeof capabilitiesSchema>;
 // app/music.py render()); Studio queues them as jobs of that kind. `llm`: the configured LLM provider, `ltx`: a video
 // engine of ours (engines.ts), not Studio. `frame`: a still taken from a clip (frame.ts), by Studio's `POST /api/frame`
 // (no job) or by our own ffmpeg. `trim`: a part of a clip or a sound (trim.ts), cut by our own ffmpeg.
-export const requestTargets = ['voice', 'music', 'llm', 'ltx', 'frame', 'trim'] as const;
+export const requestTargets = ['voice', 'music', 'llm', 'ltx', 'tela', 'frame', 'trim'] as const;
 
 // A request as we send it and record it. `mix`: a Composition's sound, made by our server after Studio's export
 // (never sent to Studio).

@@ -1,4 +1,4 @@
-import { factsOf, modelChips, packageVariants, type LtxVariant } from '@spark-flow/core';
+import { factsOf, ltxVariants, modelChips, type LtxVariant } from '@spark-flow/core';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePackageAction, usePackages, type LtxPackage, type PackageAction } from '../api/packages';
@@ -200,7 +200,7 @@ export function LtxSection({ tokenSet, freeGb }: { tokenSet: boolean; freeGb: nu
         {engine && <ServiceBadge provider={engine} service={engine.service} engine />}
       </div>
       <div className="grid grid-cols-3 items-start gap-4">
-        {packageVariants.map((variant) => (
+        {ltxVariants.map((variant) => (
           <LtxCard
             key={variant}
             variant={variant}

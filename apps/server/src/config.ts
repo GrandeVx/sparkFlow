@@ -17,6 +17,11 @@ const configSchema = z.object({
   LLM_PROVIDERS_FILE: z.string().min(1).default('./llm-providers.json'),
   // The built web app (apps/web/dist) to serve; unset in dev, where Vite serves it.
   WEB_DIR: z.string().min(1).optional(),
+  // Optional path to the patched native Tela `h3` binary and its models directory.
+  TELA_BIN: z.string().min(1).optional(),
+  TELA_MODELS_DIR: z.string().min(1).optional(),
+  // Maximum disk budget for Draft -> Refine x0 latent checkpoints (default 2 GB).
+  LATENT_CACHE_MAX_MB: z.coerce.number().int().min(64).max(65536).default(2048),
 });
 
 export type Config = {
@@ -27,6 +32,9 @@ export type Config = {
   dataDir: string;
   llmProvidersFile: string;
   webDir: string | undefined;
+  telaBin: string | undefined;
+  telaModelsDir: string | undefined;
+  latentCacheMaxMb: number;
 };
 
 function parseHosts(list: string): string[] {
@@ -41,7 +49,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!parsed.success) {
     throw new Error(`Invalid environment: ${z.prettifyError(parsed.error)}`);
   }
-  const { STUDIO_URL, PORT, HOST, ALLOWED_HOSTS, DATA_DIR, LLM_PROVIDERS_FILE, WEB_DIR } = parsed.data;
+  const { STUDIO_URL, PORT, HOST, ALLOWED_HOSTS, DATA_DIR, LLM_PROVIDERS_FILE, WEB_DIR, TELA_BIN, TELA_MODELS_DIR, LATENT_CACHE_MAX_MB } = parsed.data;
   const defaults = ['127.0.0.1', 'localhost', ...(wildcardHosts.has(HOST) ? [] : [HOST])];
   return {
     studioUrl: STUDIO_URL.replace(/\/+$/, ''),
@@ -51,5 +59,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     dataDir: DATA_DIR,
     llmProvidersFile: LLM_PROVIDERS_FILE,
     webDir: WEB_DIR,
+    telaBin: TELA_BIN,
+    telaModelsDir: TELA_MODELS_DIR,
+    latentCacheMaxMb: LATENT_CACHE_MAX_MB,
   };
 }

@@ -1,4 +1,4 @@
-import { flowSchema, withoutConsent } from '@spark-flow/core';
+import { flowSchema, telaRefineSchema, withoutConsent } from '@spark-flow/core';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { Runner, RunnerResult } from '../runner/runner';
@@ -70,6 +70,7 @@ export function flowRoutes(store: FlowStore, runner: Runner, deleted: () => void
       params: withoutConsent(node.params),
       pendingJob: undefined,
       submitting: undefined,
+      draftSession: undefined,
     }));
     const name = `${source.name} copy`.slice(0, 200);
     return c.json(await store.create(name, { nodes, edges: source.edges, viewport: source.viewport }), 201);
@@ -82,6 +83,23 @@ export function flowRoutes(store: FlowStore, runner: Runner, deleted: () => void
   app.post('/:id/nodes/:nodeId/cancel', async (c) =>
     answer(c, await runner.cancel(c.req.param('id'), c.req.param('nodeId'))),
   );
+
+  // Tela Draft -> Preview Approval -> Latent x0 Refine endpoints.
+  app.post('/:id/nodes/:nodeId/draft/approve', async (c) => {
+    const res = await runner.approveDraft(c.req.param('id'), c.req.param('nodeId'));
+    return c.json(res.body, res.status);
+  });
+
+  app.post('/:id/nodes/:nodeId/draft/refine', async (c) => {
+    const body = await bodyOf(c, telaRefineSchema);
+    if (!body.ok) return c.json({ error: body.error }, 400);
+    return answer(c, await runner.refineDraft(c.req.param('id'), c.req.param('nodeId'), body.data));
+  });
+
+  app.delete('/:id/nodes/:nodeId/draft', async (c) => {
+    const res = await runner.discardDraft(c.req.param('id'), c.req.param('nodeId'));
+    return res.status === 204 ? c.body(null, 204) : c.json(res.body, res.status);
+  });
 
   // Generations are the runner's, so a client save cannot drop one: this does. The files stay in Studio.
   app.delete('/:id/nodes/:nodeId/generations/:generationId', async (c) => {
