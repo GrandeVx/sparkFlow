@@ -39,6 +39,31 @@ Running 33B audio-video diffusion models on a **DGX Spark** (128 GB unified LPDD
 
 ---
 
+## Interface & Workflow
+
+### 1. Node Canvas & Interactive `Draft → x0 Latent Refine`
+Preview an 8-step `INT4 W4A8` draft directly inside the node card, then click **Refine to Production** (`t* = 0.2` or `t* = 0.4`, in `W4A8`, `INT8`, or `BF16`) without losing framing or motion:
+
+<p align="center">
+  <img src="docs/assets/screenshot-flow.png" alt="Spark Flow Node Canvas — Interactive H3 Tela Draft to Production Refine" width="100%" />
+</p>
+
+### 2. Models & Settings (2-Click Hugging Face Installer)
+Auto-detects installed codecs and checkpoints on the DGX Spark, shows live disk and latent cache usage, and downloads ungated `INT4` / `INT8` / `BF16` weights in 2 clicks:
+
+<p align="center">
+  <img src="docs/assets/screenshot-models.png" alt="Spark Flow Models & Settings — Native Tela H3 Engine" width="100%" />
+</p>
+
+### 3. Configurable OpenAI-Compatible LLM Endpoints
+Connect Ollama, vLLM, llama.cpp, OpenRouter, or OpenAI directly from Settings — changes apply immediately to LLM nodes without restarting:
+
+<p align="center">
+  <img src="docs/assets/screenshot-llm.png" alt="Spark Flow LLM Endpoint Settings" width="100%" />
+</p>
+
+---
+
 ## Measured DGX Spark (`GB10`, `sm_121`) Performance
 
 Benchmarked on **MiniMax-H3 FL2VA** (`1280×768`, 124 frames / 5 s @ 24 fps + 32 kHz stereo audio):
